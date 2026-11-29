@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Indian Equity Research Platform | Architecture and Delivery Strategy</title>
+  <style>
+    :root { --ink: #20302b; --green: #185849; --accent: #a12e48; --muted: #54625d; --line: #cdd8d2; --wash: #eef4f0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e7ece9; color: var(--ink); font: 16px/1.6 Georgia, serif; letter-spacing: 0; }
+    main { max-width: 1000px; margin: 36px auto; padding: 64px 72px; background: white; border-top: 10px solid var(--green); }
+    header { padding-bottom: 32px; border-bottom: 2px solid var(--ink); }
+    .eyebrow { color: var(--green); font: bold 12px/1.5 Helvetica, sans-serif; text-transform: uppercase; }
+    h1 { margin: 14px 0; font-size: 40px; line-height: 1.15; }
+    .subtitle { font-size: 21px; color: var(--muted); }
+    .meta { font: 12px/1.7 Helvetica, sans-serif; color: var(--muted); }
+    h2 { margin: 38px 0 14px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--green); font: bold 23px/1.3 Helvetica, sans-serif; }
+    h3 { margin: 24px 0 8px; font: bold 17px/1.4 Helvetica, sans-serif; }
+    p { margin: 10px 0; }
+    li { margin: 7px 0; }
+    ul, ol { padding-left: 24px; }
+    a { color: var(--green); text-decoration-thickness: 1px; }
+    .decision { margin: 24px 0; padding: 16px 20px; background: var(--wash); border-left: 4px solid var(--green); }
+    .caution { border-left-color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; margin: 16px 0 22px; font: 13px/1.5 Helvetica, sans-serif; table-layout: fixed; }
+    th { background: var(--green); color: white; text-align: left; }
+    th, td { padding: 11px 12px; border: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+    tbody tr:nth-child(even) { background: #f4f7f5; }
+    .flow { padding: 18px 22px; border-left: 3px solid var(--green); background: #f4f7f5; }
+    .flow li { padding-left: 4px; }
+    .small { font-size: 13px; color: var(--muted); }
+    footer { margin-top: 40px; padding-top: 16px; border-top: 2px solid var(--ink); font: 12px/1.6 Helvetica, sans-serif; color: var(--muted); }
+    @page { size: A4; margin: 20mm 18mm; }
+    @media print {
+      body { background: white; font-size: 10.5pt; }
+      main { max-width: none; margin: 0; padding: 0; border-top-width: 5px; }
+      h1 { font-size: 30pt; }
+      h2 { font-size: 17pt; break-after: avoid; }
+      h3 { break-after: avoid; }
+      table { font-size: 9pt; }
+      tr { break-inside: avoid; }
+      thead { display: table-header-group; }
+      p { orphans: 3; widows: 3; }
+      a { text-decoration: none; }
+    }
+    @media (max-width: 650px) {
+      main { margin: 0; padding: 28px 18px; }
+      h1 { font-size: 30px; }
+      th, td { padding: 8px 6px; }
+      table { font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Architecture Decision Brief / Version 1.1</p>
+    <h1>Indian Equity Research Platform</h1>
+    <p class="subtitle">A practical multi-agent architecture and phased delivery strategy</p>
+    <p class="meta">Prepared: 12 November 2026<br>Project: Agent Stock Engine<br>Status: Proposed blueprint for review; not an implemented or validated system</p>
+    <p class="small">Expanded guide: <a href="#user-journey">User journey and agent flow</a> / <a href="#agent-data-map">Agent-to-data map</a> / <a href="#mcp-options">Free MCP options and sources</a></p>
+  </header>
+
+  <section id="summary">
+    <h2>01 / Executive Recommendation</h2>
+    <div class="decision"><p><strong>Build an evidence-first research pipeline with a small specialist team, not a large organization of autonomous agents.</strong> Combine Plan 1's efficient discovery funnel, Plan 2's research controls, and Plan 3's practical data gateway. Retain the project's Python hexagonal architecture.</p></div>
+    <p>The platform will support on-demand company research and a scheduled digest of up to five qualifying Indian equities. Deterministic services will acquire and validate data, calculate metrics, enforce eligibility rules, and rank candidates. LLM specialists will interpret evidence, assess assumptions, challenge conclusions, and assemble readable research.</p>
+    <p><strong>Initial deployment:</strong> one modular application with a persisted workflow and separately runnable scheduled jobs. Avoid microservices, multiple manager agents, and a mandatory cloud migration. Add infrastructure only when measured operational needs justify it.</p>
+    <p><strong>Success means:</strong> reproducible calculations, supported claims, explicit uncertainty, appropriate abstention, and useful research at a controlled cost. The number of agents is not a success metric.</p>
+  </section>
+
+  <section id="comparison">
+    <h2>02 / What We Take From Each Plan</h2>
+    <table>
+      <thead><tr><th scope="col">Source</th><th scope="col">Keep</th><th scope="col">Change or Defer</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Plan 1</strong><br>Stock Research Agent: Sub-Agent Design</td><td>Budgeted screening funnel, shared research pipeline, structured outputs, and adversarial review.</td><td>Bring valuation, governance, risk, and verification into the MVP. Do not make every data operation an agent.</td></tr>
+        <tr><td><strong>Plan 2</strong><br>Equity Research Multi-Agent Architecture</td><td>Provenance, versioned calculations, explicit rejection gates, auditability, abstention, and thesis monitoring.</td><td>Do not adopt the 29-agent catalogue or .NET/Azure stack by default. Move independent validation and evaluation groundwork earlier.</td></tr>
+        <tr><td><strong>Plan 3</strong><br>NSE Equity Research Multi-Agent Architecture</td><td>MCP gateway, rate limits, caching, surveillance metadata, and separation of fundamental quality from technical timing.</td><td>Keep governance independent. Treat delivery activity as context, not proof of institutional buying. Replace universal filters with strategy-specific rules.</td></tr>
+      </tbody>
+    </table>
+    <p>All three proposals contribute useful responsibilities. Those responsibilities do not require separate LLM processes or separate deployed services.</p>
+  </section>
+
+  <section id="scope">
+    <h2>03 / Product Scope and Cadence</h2>
+    <ul>
+      <li><strong>On-demand research:</strong> a cited company report covering business quality, financial health, governance, valuation scenarios, technical context, catalysts, and downside risks.</li>
+      <li><strong>Scheduled discovery:</strong> screen weekly and issue a weekly digest of up to five qualifying names. Refresh full theses monthly or after material events; validate freshness before every reuse.</li>
+      <li><strong>Coverage:</strong> preserve the NSE/BSE product scope using a shared security master. Enable providers and sectors incrementally and state actual coverage in every report.</li>
+      <li><strong>Investment orientation:</strong> fundamental, medium- to long-horizon decision support. Record the requested horizon; keep technical timing separate from investment quality.</li>
+      <li><strong>Out of scope initially:</strong> brokerage execution, live portfolio management, personalized position sizing, derivatives strategies, and a large chart-pattern agent suite.</li>
+    </ul>
+    <p>The weekly cadence reconciles the current project README with the monthly cadence in the proposals. It is a recommended product decision, not an already approved requirement. Qualifying names may repeat; the system must not manufacture five new ideas every week.</p>
+  </section>
+
+  <section id="architecture">
+    <h2>04 / Architecture and Ownership</h2>
+    <table>
+      <thead><tr><th scope="col">Layer</th><th scope="col">Owns</th><th scope="col">Boundary</th></tr></thead>
+      <tbody>
+        <tr><td>Inbound adapters</td><td>FastAPI, CLI, scheduler; conversion of requests into application commands.</td><td>No research rules or scoring logic.</td></tr>
+        <tr><td>Application layer</td><td>Use cases, workflow dependencies, budgets, retries, research state, and publication coordination.</td><td>Depends on ports, not concrete providers or agent frameworks.</td></tr>
+        <tr><td>Domain core</td><td>Financial calculations, scenario models, eligibility policies, scoring rubrics, and research entities.</td><td>No network, LLM, database, or framework I/O.</td></tr>
+        <tr><td>Outbound ports</td><td>Contracts for data access, research execution, evidence storage, report persistence, and notifications.</td><td>Typed, framework-independent contracts.</td></tr>
+        <tr><td>Outbound adapters</td><td>MCP/provider clients, document retrieval, LLM execution, persistence, and notifications.</td><td>Map external formats into application contracts; do not own investment rules.</td></tr>
+        <tr><td>Composition root</td><td>Configuration and wiring of concrete implementations.</td><td>The designated place for constructing dependencies.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Important distinction:</strong> LLM invocation is external I/O. Prompts and output schemas may be framework-neutral, but the executing agent runtime belongs behind a research execution port. This clarifies the README's description of agents as pure reasoning with no I/O.</p>
+    <p><strong>Technology direction:</strong> Python with typed contracts and validated schemas; FastAPI/Typer at the boundary; SQLite for a local prototype or PostgreSQL when concurrent operation requires it. Begin with an explicit persisted state machine. Consider LangGraph for demonstrable checkpointing or branching needs, not as a prerequisite.</p>
+    <p>Store source artifacts on local storage initially behind a storage port. Add object storage, Redis, and a durable queue only when deployment, retention, or throughput requirements warrant them.</p>
+  </section>
+
+  <section id="agents">
+    <h2>05 / Recommended Specialist Team</h2>
+    <p>Use six reasoning specialists plus one evidence reviewer. These are logical responsibilities; they may share a runtime and model provider. Each returns a validated structured result rather than an unrestricted narrative.</p>
+    <table>
+      <thead><tr><th scope="col">Specialist</th><th scope="col">Responsibility and Output</th></tr></thead>
+      <tbody>
+        <tr><td><strong>1. Fundamental and Business Quality</strong></td><td>Interpret growth, margins, cash generation, business model, competitive position, and execution. Produce strengths, weaknesses, and evidence-backed operating assumptions.</td></tr>
+        <tr><td><strong>2. Governance and Earnings Quality</strong></td><td>Review accruals, cash conversion, auditor changes, related-party transactions, pledging, and disclosure gaps. Surface material concerns independently of the positive thesis.</td></tr>
+        <tr><td><strong>3. Valuation and Scenarios</strong></td><td>Select defensible sector-appropriate methods and explain assumptions. Deterministic tools calculate bull/base/bear outcomes, sensitivities, and implied expectations.</td></tr>
+        <tr><td><strong>4. Sector and Catalysts</strong></td><td>Interpret peer context, industry cycles, material announcements, and relevant macro exposures. Separate verified disclosures from secondary commentary.</td></tr>
+        <tr><td><strong>5. Risk and Bear Review</strong></td><td>Challenge the draft thesis and valuation assumptions; identify downside mechanisms, unresolved contradictions, and observable invalidation conditions.</td></tr>
+        <tr><td><strong>6. Research Synthesizer</strong></td><td>Assemble the positive case, counterarguments, separate assessment dimensions, and limitations. Explain code-derived decisions without overriding hard gates.</td></tr>
+        <tr><td><strong>7. Evidence Reviewer</strong></td><td>Check claim support and reasoning consistency against source evidence. Complement deterministic numeric checks; return unsupported claims and publication blockers.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Services, not agents:</strong> security resolution, data fetching, indicator calculations, screening, ranking, diversification constraints, scheduling, storage, backtesting, numeric validation, and disclosure templates.</p>
+    <p><strong>Defer:</strong> separate bull, macro, news, institutional-flow, technical-pattern, and derivatives agents. Split responsibilities only when evaluation demonstrates better results than the consolidated team.</p>
+  </section>
+
+  <section id="workflows">
+    <h2>06 / Execution Workflows</h2>
+    <h3>A. On-Demand Research</h3>
+    <ol class="flow">
+      <li><strong>Resolve:</strong> identify the exact security and research horizon; ask for clarification when identity is ambiguous.</li>
+      <li><strong>Acquire:</strong> retrieve a timestamped evidence snapshot through approved providers.</li>
+      <li><strong>Validate and calculate:</strong> check coverage, freshness, periods, units, and accounting basis; compute reproducible metrics.</li>
+      <li><strong>Analyze in parallel:</strong> Fundamental, Governance, and Sector specialists consume the same snapshot.</li>
+      <li><strong>Value:</strong> scenario analysis consumes financial calculations, sector context, and operating assumptions. Attach deterministic technical context.</li>
+      <li><strong>Synthesize and challenge:</strong> create a draft, run risk/bear review, and allow one bounded revision.</li>
+      <li><strong>Verify:</strong> run numeric checks and evidence review on the revised report; enforce publication gates.</li>
+      <li><strong>Return:</strong> publish a complete or explicitly qualified report, or abstain with missing requirements listed.</li>
+    </ol>
+    <p>Do not run every stage concurrently: valuation depends on operating assumptions, and challenge depends on a draft thesis. Persistent stage state should distinguish pending, running, complete, partial, failed, and blocked outcomes.</p>
+    <h3>B. Scheduled Discovery</h3>
+    <p><strong>Eligible universe &rarr; deterministic screening &rarr; inexpensive ranking &rarr; approximately 15-20 deep dives &rarr; validation and eligibility gates &rarr; diversification constraints &rarr; up to five published candidates.</strong></p>
+    <p>The deep-dive count is an initial compute budget, not a validated investment parameter. Configure it by coverage, latency, and cost. Store rejected candidates and rejection reasons. Diversify the research shortlist without implying personalized portfolio allocation.</p>
+    <h3>C. Failure and Recovery</h3>
+    <p>Retry transient provider failures within explicit limits. Missing critical financial or governance evidence blocks dependent conclusions; optional context may produce a qualified report. Resume completed stages from persisted state, prevent duplicate scheduled publications with idempotency keys, and never silently substitute stale or incompatible data.</p>
+
+    <h3 id="user-journey">D. User Journey: From a Question to a Reviewed Report</h3>
+    <p><strong>Illustrative request:</strong> "Research Infosys on NSE for a three-year horizon. Explain business quality, valuation scenarios, and what could go wrong." This illustrates the process only; it contains no current company assessment or recommendation.</p>
+    <div class="flow">
+      <p><strong>User request &rarr; application workflow &rarr; security resolution &rarr; shared data gateway &rarr; validated evidence snapshot and computed metrics</strong></p>
+      <p><strong>Parallel:</strong> Fundamental and Business Quality + Governance and Earnings Quality + Sector and Catalysts</p>
+      <p><strong>Then:</strong> Valuation and Scenarios &rarr; Research Synthesizer (draft) &rarr; Risk and Bear Review &rarr; one bounded revision &rarr; numeric validation + Evidence Reviewer &rarr; application publication gate &rarr; user report</p>
+    </div>
+    <p>The application workflow coordinates execution; it is not an additional manager agent. Technical indicators and scenario arithmetic are deterministic services. Agents share one versioned evidence snapshot, so they do not independently download conflicting versions of the same accounts.</p>
+    <table>
+      <thead><tr><th scope="col">Stage and Owner</th><th scope="col">What Happens and What Is Handed Over</th><th scope="col">What the User Sees</th></tr></thead>
+      <tbody>
+        <tr><td><strong>1. Clarify</strong><br>Application and security resolver</td><td>Confirm issuer, exchange, share class, horizon, and as-of date. Map the canonical security to provider symbols such as INFY.NS only inside adapters.</td><td>A confirmed research scope, or a clarification question if the name is ambiguous.</td></tr>
+        <tr><td><strong>2. Gather evidence</strong><br>Data gateway</td><td>Reuse fresh permitted cache entries. Collect accounts, filings, announcements, market history, and relevant sector evidence using the sources in Section 07. Store source and retrieval metadata.</td><td>"Collecting evidence", with available reporting periods and any missing sources.</td></tr>
+        <tr><td><strong>3. Check and compute</strong><br>Validation and calculation services</td><td>Reconcile periods, accounting basis, units, and corporate actions. Produce the snapshot ID, financial metrics, technical context, and coverage report. Stop dependent stages when mandatory evidence is missing.</td><td>"Evidence ready" or "More evidence needed", not a fabricated percentage-complete estimate.</td></tr>
+        <tr><td><strong>4. Interpret in parallel</strong><br>Fundamental, Governance, Sector agents</td><td>Fundamental supplies operating assumptions; Governance supplies earnings-quality concerns and disclosure gaps; Sector supplies peer context and catalysts. Each hands over cited findings, limitations, and open questions.</td><td>"Business, governance, and sector review in progress." Preliminary text is not a published conclusion.</td></tr>
+        <tr><td><strong>5. Build scenarios</strong><br>Valuation agent and calculation service</td><td>Use operating assumptions, peer context, and governance constraints to select suitable methods. Code computes bull/base/bear values and sensitivities from explicit inputs.</td><td>"Valuation scenarios in progress." Missing earnings inputs can block a price target without blocking every descriptive finding.</td></tr>
+        <tr><td><strong>6. Draft the thesis</strong><br>Research Synthesizer</td><td>Combine all specialist outputs, scenario tables, and technical context into a cited draft. Preserve disagreements instead of averaging them away.</td><td>"Draft assembled; review pending."</td></tr>
+        <tr><td><strong>7. Challenge and revise</strong><br>Risk agent, then affected specialists and Synthesizer</td><td>Challenge optimistic assumptions, concentration, liquidity, and downside mechanisms. Allow one bounded revision; recalculate any changed scenario inputs. Persist unresolved objections.</td><td>"Downside review in progress", followed by material caveats in the report.</td></tr>
+        <tr><td><strong>8. Verify and decide</strong><br>Numeric validator, Evidence Reviewer, application gate</td><td>Check arithmetic, citations, support for material claims, freshness, and required coverage on the revised artifact. Reviewer flags blockers; application policy determines release. No unreviewed edits after this gate.</td><td>A reviewed report, a clearly qualified report, or insufficient_evidence with the missing requirements.</td></tr>
+        <tr><td><strong>9. Read and inspect</strong><br>User and report service</td><td>Return business quality, governance, valuation, timing, risks, scenarios, source references, as-of date, and thesis invalidation conditions. Preserve the run ID for follow-up questions.</td><td>A research report with traceable evidence, not an automatic brokerage order.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>A concrete missing-data branch:</strong> if the latest audited statements cannot be obtained, the gateway records the gap and requests a permitted document upload or alternative source. The system does not treat an empty response as zero debt, a clean audit, or proof that no adverse disclosure exists.</p>
+
+    <h3>E. User Journey: Weekly Discovery</h3>
+    <ol class="flow">
+      <li><strong>User chooses scope:</strong> an eligible universe, research horizon, exclusions, and digest cadence. These are research preferences, not personalized position sizes.</li>
+      <li><strong>Scheduler starts a recorded run:</strong> the gateway updates a permitted universe dataset, prices, disclosures, and stale financial inputs. A top-gainers list is not a substitute for a complete universe.</li>
+      <li><strong>Code narrows the universe:</strong> sector-aware filters and inexpensive ranking identify candidates. Approximately 15-20 receive the same deep research workflow above, subject to a configurable budget.</li>
+      <li><strong>Review and selection:</strong> only eligible reviewed reports enter deterministic ranking and diversification. Missing data and rejected candidates retain explicit reasons.</li>
+      <li><strong>User receives up to five:</strong> each entry explains inclusion, risks, freshness, and what changed since the last digest. Zero qualifying candidates is a valid result.</li>
+    </ol>
+    <p><strong>Free-tier implication:</strong> start with a small watchlist and cached or permitted batch imports. Do not assume a 500-stock weekly sweep fits individual-symbol free API quotas. Scale the universe only after measuring successful requests, credits, latency, and coverage.</p>
+
+    <h3>F. User Journey: Follow-Up or New Results</h3>
+    <p>For "Why is the base case lower than last time?", retrieve both saved reports and their assumptions; answer from those artifacts with citations. No full data refresh is required merely to explain an existing result. For "Update this after the latest results", acquire new evidence, create a new snapshot, and rerun affected specialists plus downstream valuation, synthesis, risk, and validation. Label unchanged evidence with its original timestamp and preserve the previous report for comparison.</p>
+  </section>
+
+  <section id="data">
+    <h2>07 / Data Gateway and Evidence Model</h2>
+    <p>Treat NSE MCP as one potential connector, not a complete financial-data platform. Verify actual endpoints, history, freshness, reliability, and permitted uses before designing around them. Filings, transcripts, peer information, and point-in-time historical data may require other sources.</p>
+    <ul>
+      <li><strong>Canonical identity:</strong> store exchange, security identifier, ISIN where available, share class, and effective-dated aliases. Provider-specific symbols such as HDFCBANK.NS belong in adapter mappings.</li>
+      <li><strong>Gateway controls:</strong> rate limits, concurrency caps, timeouts, bounded retries, and freshness-aware caching. Cache keys must distinguish security, provider, period, accounting basis, and data version.</li>
+      <li><strong>Financial normalization:</strong> preserve original currency and units; distinguish standalone/consolidated and quarterly/annual values; track restatements and missing observations.</li>
+      <li><strong>Market-data normalization:</strong> record exchange timezone, price timestamp, and adjustment policy. Handle splits, bonuses, dividends, and other corporate actions consistently with the metric being calculated.</li>
+      <li><strong>Source support:</strong> attach source IDs, permitted URLs, publication/retrieval timestamps, reporting periods, and document page or section references to material claims.</li>
+      <li><strong>Retention:</strong> preserve immutable snapshots or reproducible references subject to provider rights, with content hashes and version metadata where feasible.</li>
+    </ul>
+    <p><strong>Shared agent contract:</strong> run ID, specialist and schema version, canonical security, as-of time, evidence snapshot ID, status, findings, evidence references, metric references, assumptions, risks, limitations, and unresolved questions. Missing values stay missing; they are never guessed or converted to zero.</p>
+    <p><strong>Research record:</strong> preserve formula inputs/outputs, prompt and model versions, workflow and policy versions, tool activity, review findings, final disposition, and any human approval. Sensitive credentials must never enter prompts or logs.</p>
+
+    <h3 id="agent-data-map">A. Which Source Feeds Which Agent?</h3>
+    <p><strong>Read the map as:</strong> agent &rarr; shared gateway &rarr; MCP server or direct adapter &rarr; underlying source. MCP is a tool interface, not the source itself. The gateway normalizes and records responses before agents consume them. The connector labels below link to the capability and cost notes that follow.</p>
+    <table>
+      <thead><tr><th scope="col">Agent or Service</th><th scope="col">Needed Data and Candidate Route</th><th scope="col">Gap, Check, or Fallback</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Fundamental and Business Quality</strong></td><td>Annual and quarterly statements, segment performance, management commentary. <a href="#source-yahoo">Yahoo MCP</a> supplies candidate structured statements; <a href="#source-fetch">Fetch</a> and <a href="#source-tavily">Tavily</a> help retrieve or locate issuer investor-relations evidence.</td><td>Reconcile material figures with official accounts. Transcripts, PDF tables, consolidated history, and restatements need a document-ingestion adapter or permitted manual import. Do not assume Yahoo has every Indian field.</td></tr>
+        <tr><td><strong>Governance and Earnings Quality</strong></td><td>Audit reports, related-party notes, shareholding and pledge disclosures, management changes. <a href="#source-nse">NSE MCP</a> offers announcements and insider-trading disclosures; Fetch retrieves accessible primary pages.</td><td>Insider trades do not establish promoter pledging or clean governance. Read actual issuer/exchange filings and audit notes; import missing documents. No complete free governance dataset was established in this review.</td></tr>
+        <tr><td><strong>Valuation and Scenarios</strong></td><td>Validated statements, diluted share count, cash/debt, price timestamp, peer metrics, and Fundamental/Sector assumptions. Reuse <a href="#source-yahoo">Yahoo MCP</a> and primary-source data already in the snapshot; <a href="#source-alpha">Alpha Vantage</a> is an optional market-data candidate.</td><td>No MCP supplies a defensible intrinsic value automatically. Reconcile share count, prices, and accounting periods; code calculates scenarios. Missing critical inputs block the dependent valuation.</td></tr>
+        <tr><td><strong>Sector and Catalysts</strong></td><td>Issuer events, competitor disclosures, policy changes, industry statistics. <a href="#source-tavily">Tavily</a> discovers sources; <a href="#source-fetch">Fetch</a> retrieves accessible pages; <a href="#source-nse">NSE MCP</a> supplies announcements and index context.</td><td>Use original company, RBI, government, or regulator publications when relevant. Search snippets are leads, not verified facts. Aggregate FII/DII flows are market context, not stock-level accumulation.</td></tr>
+        <tr><td><strong>Risk and Bear Review</strong></td><td>Draft thesis, governance findings, scenario sensitivities, liquidity metrics, and contrary evidence. Consume the shared snapshot; targeted Tavily/Fetch retrieval goes through the gateway when justified.</td><td>Challenge independently but keep evidence versioned. New material evidence requires affected stages to rerun; no unlimited debate loop or independent untracked data cache.</td></tr>
+        <tr><td><strong>Research Synthesizer</strong></td><td>Reviewed specialist artifacts, deterministic metrics, source references, and policy outcomes from the internal research store.</td><td><strong>No additional external MCP required.</strong> Request a missing fact through the gateway; do not invent it or silently search a different dataset while drafting.</td></tr>
+        <tr><td><strong>Evidence Reviewer</strong></td><td>Final claims, cited source excerpts/pages, calculation records, and required-coverage rules from the evidence store. Fetch may help inspect a permitted original page.</td><td><strong>No additional external MCP required by default.</strong> Verify underlying evidence, not another agent's summary. Missing source text or unsupported material claims remain blockers.</td></tr>
+        <tr><td><strong>Technical calculation service</strong><br>Not an LLM agent</td><td>Historical OHLCV and corporate actions from <a href="#source-yahoo">Yahoo MCP</a>; <a href="#source-nse">NSE MCP</a> adds corporate-action context. Compute indicators locally.</td><td>Validate timestamps, exchange, adjustments, missing sessions, and required history length. Alpha Vantage's free compact daily history is only 100 points, insufficient alone for a 200-session average.</td></tr>
+        <tr><td><strong>Screening and discovery service</strong><br>Not an LLM agent</td><td>Approved security master, sector tags, liquidity, financial metrics, and eligibility metadata through permitted bulk files or a validated data adapter. MCP enriches the reduced shortlist.</td><td>Neither news search nor gainers/losers covers the full universe. Complete current and historical universe/ASM/GSM coverage must be sourced separately; unknown eligibility is not an automatic pass.</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="mcp-options">B. Free MCP Options: What Is Actually Free?</h3>
+    <div class="decision caution"><p><strong>Verification level:</strong> provider and repository documentation reviewed for this blueprint; no MCP server was installed, authenticated, or tested against live Indian securities. Tool names below are documented capabilities, not proven integration results. Free quotas, endpoint access, and licenses can change; recheck before implementation.</p></div>
+    <p>Free server code, no-key public access, a free API tier, and permission to redistribute data are different things. None makes the whole application free: model inference, hosting, storage, document extraction, maintenance, and licensed data may still cost money.</p>
+
+    <h3 id="source-nse">S1. NSE MCP: Indian Disclosures and Market Context</h3>
+    <p><strong>Candidate:</strong> <a href="https://github.com/manitgupta/NSE-MCP">manitgupta/NSE-MCP</a>. Community server, not an official exchange product. Repository documentation specifies MIT code, no API key, and Node.js 20 or later.</p>
+    <p><strong>Documented tools:</strong> get_nse_announcements, get_corporate_actions, get_insider_trading, get_bulk_deals, get_block_deals, get_fii_dii_activity, get_nifty_indices, and get_quote. Useful mainly for Governance, Sector, Risk, and market context.</p>
+    <p><strong>Important source distinction:</strong> its get_quote uses Yahoo Finance, while the listed NSE disclosures and market-context tools use NSE endpoints. A quote from this MCP is therefore not an independent exchange-price cross-check against Yahoo MCP. Provider claims of "live" data must be checked against actual timestamps and entitlements.</p>
+    <p><strong>Limits:</strong> no documented complete financial-statement or long OHLCV-history tool in the reviewed catalogue. NSE session requirements, blocking, and upstream changes may affect reliability. Respect terms and access controls; do not bypass blocking. Use permitted exchange downloads, issuer documents, or a licensed adapter as fallback. MIT code does not grant exchange-data redistribution rights.</p>
+
+    <h3 id="source-yahoo">S2. Yahoo Finance MCP: Prototype Prices and Financials</h3>
+    <p><strong>Candidate:</strong> <a href="https://github.com/Alex2Yang97/yahoo-finance-mcp">Alex2Yang97/yahoo-finance-mcp</a>. MIT community server built on <a href="https://github.com/ranaroussi/yfinance">yfinance</a>; the documented setup does not require a provider API key. The yfinance library alone is not an MCP server. Check the chosen server revision's Python requirements before installation.</p>
+    <p><strong>Documented tools:</strong> get_historical_stock_prices, get_stock_info, get_financial_statement, get_stock_actions, get_yahoo_finance_news, and get_holder_info. Candidate input for Fundamental, Valuation, and the technical service; issuer filings remain the reference for material accounting claims.</p>
+    <p><strong>Limits:</strong> test .NS/.BO mappings and each required field for the chosen securities. Indian holder data, financial history, and news coverage must not be assumed from US examples. No guaranteed availability or rate allowance was established. yfinance's documentation points to Yahoo's personal-use restrictions; a free library is not permission for commercial storage or redistribution.</p>
+
+    <h3 id="source-fetch">S3. Fetch MCP: Read a Known Public URL</h3>
+    <p><strong>Candidate:</strong> <a href="https://github.com/modelcontextprotocol/servers/tree/main/src/fetch">Model Context Protocol Fetch server</a>. MIT software with a fetch tool; no paid search API key is needed for the fetch operation. Run locally or on your own infrastructure.</p>
+    <p><strong>Best fit:</strong> retrieve accessible issuer investor-relations pages, announcements, and policy pages for Fundamental, Governance, Sector, and evidence checking.</p>
+    <p><strong>Limits:</strong> this is not a search engine, structured accounts feed, browser automation service, or guaranteed PDF/table extractor. Use a separate document-ingestion adapter for PDFs and OCR, preserving page references and checking extracted numbers. Respect source terms and robots policies; retain private-network restrictions and use host allowlists where practical.</p>
+
+    <h3 id="source-tavily">S4. Tavily MCP: Find Relevant Sources</h3>
+    <p><strong>Candidate:</strong> <a href="https://github.com/Tavily-ai/tavily-mcp">official Tavily MCP</a>, including hosted access at <a href="https://mcp.tavily.com/mcp">mcp.tavily.com/mcp</a>. Search and extraction tools include tavily-search and tavily-extract. An account and supported authentication are required; keep credentials outside prompts and logs.</p>
+    <p><strong>Published free tier:</strong> <a href="https://docs.tavily.com/documentation/api-credits">1,000 credits per month, no credit card required</a>. Basic search costs one credit; advanced search costs two. Extraction and crawling also consume credits. This is not 1,000 unlimited research runs.</p>
+    <p><strong>Best fit:</strong> Sector/Catalysts and targeted contrary-evidence discovery for Risk; locating reports for Fundamental and Governance. Fetch or ingest the original evidence before treating search output as fact. The hosted option avoids a local Node runtime; underlying website rights still apply.</p>
+
+    <h3 id="source-alpha">S5. Alpha Vantage MCP: Optional Limited Data Source</h3>
+    <p><strong>Candidate:</strong> <a href="https://mcp.alphavantage.co/">official Alpha Vantage MCP</a>, linked from its <a href="https://www.alphavantage.co/support/#api-key">support page</a>. A free API key is available; the ordinary published free allowance is 25 requests per day for the majority of datasets. Some endpoints require premium access.</p>
+    <p><strong>India evidence:</strong> <a href="https://www.alphavantage.co/documentation/#daily">daily time-series API documentation</a> includes RELIANCE.BSE as an example. That establishes a documented BSE example, not complete NSE coverage or free Indian fundamentals. The free compact daily response has 100 observations; full daily history and daily-adjusted data are premium features.</p>
+    <p><strong>Best fit:</strong> a small optional price-history or macro-data experiment after symbol, endpoint entitlement, and MCP exposure checks. It is not the default backbone for weekly whole-market screening. API documentation does not prove that every function is exposed through the current MCP tool catalogue.</p>
+
+    <h3>C. What Still Needs a Direct Adapter or Import?</h3>
+    <ul>
+      <li><strong>Official documents:</strong> issuer annual reports, exchange financial-result attachments, audit notes, related-party disclosures, and available call transcripts. Discover URLs with Tavily or announcements; retrieve permitted files and parse them through a page-aware ingestion adapter. Allow user-supplied documents with provenance and access checks.</li>
+      <li><strong>Indian reference data:</strong> security master, effective-dated symbol changes, share classes, surveillance lists, shareholding/pledging history, and permitted historical/bulk market data. An MCP name alone does not establish these capabilities.</li>
+      <li><strong>Research evidence store:</strong> expose saved snapshots and cited passages through the application's internal ports. A custom read-only MCP wrapper is optional for external clients, not a requirement for agents running in the same application.</li>
+      <li><strong>Do not count as verified free coverage:</strong> <a href="https://github.com/financial-datasets/mcp-server">Financial Datasets MCP</a> documents statement, price, and news tools and requires an API key. Free underlying data access and NSE/BSE coverage were not established here.</li>
+    </ul>
+
+    <h3>D. Recommended Starting Bundle and Acceptance Check</h3>
+    <p><strong>Start small:</strong> Fetch plus permitted issuer-document imports for primary evidence; Yahoo Finance MCP for a personal-use price/financial prototype where terms permit; NSE MCP for disclosures and events; Tavily's free tier for targeted source discovery. Keep Alpha Vantage optional. This is a candidate bundle for evaluation, not a promise of complete free coverage or production rights.</p>
+    <ol>
+      <li><strong>Choose a small watchlist:</strong> include a bank and non-financial companies. Verify identity, required periods, timestamps, accounting basis, corporate-action handling, and missing-value behavior.</li>
+      <li><strong>Validate the connectors:</strong> inspect code and dependencies, pin a reviewed version, list actual tools, and compare representative results with primary sources. Keep only read-only tools needed for research.</li>
+      <li><strong>Exercise failure paths:</strong> denied access, timeouts, rate limits, stale responses, missing statements, and absent filings must produce explicit coverage gaps or abstention, not a clean bill of health.</li>
+      <li><strong>Measure the budget:</strong> cache shared evidence, compute indicators locally, and cap external requests per run. For illustration, 20 companies with five basic Tavily searches each use 100 search credits before extraction, retries, and follow-ups.</li>
+      <li><strong>Approve usage rights before expansion:</strong> confirm permitted retrieval, retention, derived outputs, and distribution for every upstream source. Replace unsuitable sources before offering a public or commercial product.</li>
+    </ol>
+    <p class="small">The links in S1-S5 are the source references for the documented tools and published allowances. These are external dependencies to reassess at implementation time, not installed components of this project.</p>
+  </section>
+
+  <section id="decisions">
+    <h2>08 / Decision Rules and Publication Safety</h2>
+    <table>
+      <thead><tr><th scope="col">Dimension</th><th scope="col">Policy</th></tr></thead>
+      <tbody>
+        <tr><td>Eligibility</td><td>Deterministic gates for coverage, liquidity, applicable restrictions, and material unresolved concerns. No aggregate score overrides a hard gate.</td></tr>
+        <tr><td>Investment attractiveness</td><td>Separate fundamental quality and valuation assessments. Use versioned, sector-appropriate rubrics; calibrate weights before treating rankings as validated.</td></tr>
+        <tr><td>Technical timing</td><td>Report trend, relative strength, volume, and liquidity separately. A weak trend does not automatically invalidate a sound long-horizon thesis.</td></tr>
+        <tr><td>Evidence completeness</td><td>Complete, partial, or insufficient evidence. An unknown investment case is not the same as an unattractive investment case.</td></tr>
+        <tr><td>Scenario targets</td><td>Show horizon, assumptions, formula, sensitivity, and price as-of date. Conditional scenarios are not statistically calibrated probabilities.</td></tr>
+        <tr><td>Publication</td><td>Block material unsupported claims and numeric mismatches. Publish fewer than five candidates when necessary; retain required review and disclosures.</td></tr>
+      </tbody>
+    </table>
+    <p>Where qualitative judgments contribute to a numeric score, use explicit evidence-linked categories and record their model dependence. Deterministic aggregation does not make subjective inputs objective.</p>
+    <div class="decision caution"><p><strong>Indian-market cautions:</strong> ASM/GSM status is surveillance metadata, not proof of misconduct. Apply current stage-specific restrictions through explicit policy. Delivery percentage does not identify institutional buyers. Banks and financial institutions require different financial and valuation treatments from manufacturers.</p></div>
+    <p><strong>Security:</strong> filings, websites, and tool responses are untrusted data, not instructions. Use allowlisted tools, read-only research permissions, schema validation, and controlled retrieval. External text must not be able to authorize commands, change system policies, or trigger publication.</p>
+    <p><strong>Regulatory and licensing review:</strong> obtain qualified Indian securities-law advice before external stock-specific publication. Confirm rights for storage, redistribution, and derived outputs with each provider. Disclaimers and compliance automation do not replace legal obligations or human accountability.</p>
+  </section>
+
+  <section id="report">
+    <h2>09 / Standard Research Deliverable</h2>
+    <p>Every report should include the following in a consistent order:</p>
+    <ol>
+      <li>Company identity, exchange/security, research horizon, price timestamp, and research as-of date.</li>
+      <li>Executive assessment with separate attractiveness, valuation, technical, risk, and evidence-completeness dimensions.</li>
+      <li>Business and financial analysis, governance review, and calculation-backed scorecards.</li>
+      <li>Bull/base/bear valuation scenarios with assumptions, sensitivity, and limitations.</li>
+      <li>Sector context, material catalysts, positive thesis, and strongest counterarguments.</li>
+      <li>Risks, observable invalidation conditions, unresolved questions, and evidence that would change the conclusion.</li>
+      <li>Citations, source freshness, methodology version, limitations, and applicable disclosures.</li>
+    </ol>
+    <p>Technical entry or invalidation levels should appear only when a reproducible method supports them. Do not force stop-loss guidance into a fundamental report or present a scenario value as a guaranteed future price.</p>
+  </section>
+
+  <section id="roadmap">
+    <h2>10 / Phased Delivery Roadmap</h2>
+    <table>
+      <thead><tr><th scope="col">Phase</th><th scope="col">Deliverable</th><th scope="col">Exit Gate</th></tr></thead>
+      <tbody>
+        <tr><td><strong>1. Evidence foundation</strong></td><td>Provider capability/rights inventory, security master, normalization, snapshots, calculations, and critical data gates.</td><td>Selected financial and market-data fixtures reproduce expected results; stale, missing, and mismatched inputs are correctly blocked.</td></tr>
+        <tr><td><strong>2. On-demand vertical slice</strong></td><td>A complete workflow including valuation, governance, risk challenge, evidence review, and a cited report for a bounded sector-diverse test set.</td><td>Reviewed cases have no known material numeric mismatches or unsupported published claims; failure, abstention, and resume paths pass tests.</td></tr>
+        <tr><td><strong>3. Discovery and digest</strong></td><td>Screening, versioned ranking, diversification rules, weekly scheduling, and forward paper tracking.</td><td>Point-in-time evaluation design is documented; rankings are reproducible; zero-to-five outputs and duplicate-publication prevention are tested.</td></tr>
+        <tr><td><strong>4. Continuous research</strong></td><td>Material-event refresh, thesis-change history, monitoring, and selective specialist expansion.</td><td>Measured improvements in coverage, accuracy, cost, or latency justify each added capability.</td></tr>
+      </tbody>
+    </table>
+    <p>No delivery dates are committed here. Estimates depend on provider access, financial-data quality, team capacity, and external publication requirements. The first milestone is one trustworthy end-to-end report, not completion of every agent.</p>
+  </section>
+
+  <section id="evaluation">
+    <h2>11 / Evaluation and Operational Controls</h2>
+    <ul>
+      <li><strong>Calculations:</strong> unit-test formulas, units, periods, adjustments, sector-specific handling, and scenario sensitivity against independently checked fixtures.</li>
+      <li><strong>Research quality:</strong> review citation support, material omissions, contradictions, unsupported-claim rate, and whether abstention occurs when required.</li>
+      <li><strong>Workflow reliability:</strong> exercise provider outages, timeouts, malformed responses, stale caches, interrupted jobs, and idempotent recovery.</li>
+      <li><strong>Adversarial behavior:</strong> test malicious instructions embedded in retrieved documents and ensure they cannot alter tool permissions or publication policy.</li>
+      <li><strong>Cost and latency:</strong> record per-run model/tool costs, stage duration, cache reuse, and failure rate. Enforce configurable budgets and concurrency limits.</li>
+      <li><strong>Investment evaluation:</strong> use appropriate total-return benchmarks, realistic costs and execution assumptions, drawdowns, turnover, and out-of-sample periods.</li>
+    </ul>
+    <p>Backtests must use the universe and information available at each decision date, including delisted securities where relevant and original publication availability. Avoid look-ahead bias, survivorship bias, and revised-data leakage. Present-day LLM knowledge can contaminate historical thesis evaluation; deterministic historical tests and forward paper tracking should be reported separately.</p>
+    <p>Compare the multi-agent workflow with a simpler baseline using the same evidence. Shared model agreement is not independent verification. Do not claim that added agents improve returns or research quality until measured evidence supports that claim.</p>
+  </section>
+
+  <section id="decisions-open">
+    <h2>12 / Decisions Before Implementation</h2>
+    <table>
+      <thead><tr><th scope="col">Decision</th><th scope="col">Proposed Starting Position</th></tr></thead>
+      <tbody>
+        <tr><td>Audience and publication</td><td>Begin with internal research; obtain appropriate legal and licensing review before external distribution.</td></tr>
+        <tr><td>Universe and sector coverage</td><td>Start with a bounded, sufficiently liquid universe supported by verified data. Preserve NSE/BSE identity handling; disclose unsupported sectors.</td></tr>
+        <tr><td>Cadence and horizon</td><td>Weekly digest; monthly/event-driven thesis refresh. Capture the research horizon explicitly.</td></tr>
+        <tr><td>Providers and model runtime</td><td>Select after capability, rights, quality, and cost checks. Keep provider and framework dependencies behind ports.</td></tr>
+        <tr><td>Scoring methodology</td><td>No fixed universal weights at launch. Define sector-aware rubrics and critical gates; validate before making performance claims.</td></tr>
+        <tr><td>Operating budget</td><td>Set explicit per-report and batch budgets, latency targets, retention rules, and freshness policies before load testing.</td></tr>
+      </tbody>
+    </table>
+    <div class="decision"><p><strong>Final direction:</strong> retain Python and hexagonal boundaries; implement a small, auditable research workflow; make data quality and verification first-class; expand only after the initial report and discovery pipeline demonstrate value.</p></div>
+  </section>
+
+  <footer>
+    <p><strong>Basis:</strong> synthesis of the three supplied architecture proposals and the Agent Stock Engine project README. Provider capabilities, licensing terms, regulatory obligations, and investment methodology have not been independently certified by this document.</p>
+    <p>Architecture and delivery guidance only. This document contains no stock recommendations, validated return forecasts, or legal advice.</p>
+  </footer>
+</main>
+</body>
+</html>

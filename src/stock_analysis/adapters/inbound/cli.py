@@ -14,7 +14,7 @@ from stock_analysis.app import (
     AmbiguousSymbolError,
     SymbolNotFoundError,
 )
-from stock_analysis.app.domain import Exchange
+from stock_analysis.app.domain import Exchange, MarketHistoryEvidence
 from stock_analysis.adapters.outbound.data import YahooMarketDataAdapter
 from stock_analysis.adapters.outbound.mcp import NseMcpClient, NseMarketResearchAdapter
 from stock_analysis.bootstrap import build_analyze_stock_use_case
@@ -22,6 +22,36 @@ from stock_analysis.bootstrap import build_analyze_stock_use_case
 
 def _fmt_num(value: float | None, suffix: str = "") -> str:
     return "N/A" if value is None else f"{value}{suffix}"
+
+
+def _format_market_history(evidence: MarketHistoryEvidence) -> list[str]:
+    lines = [
+        "",
+        "--- NSE Historical Evidence ---",
+        f"History Status      : {evidence.history_status.value}",
+        f"Requested Range     : {evidence.from_date} to {evidence.to_date}",
+        "Price Basis         : raw, unadjusted NSE OHLCV",
+        f"Trading Days        : {len(evidence.bars)}",
+        f"Corporate Actions   : {evidence.corporate_actions_status.value} "
+        f"({len(evidence.corporate_actions)})",
+        "History Sources     : "
+        + (
+            ", ".join(sorted({source.provider for source in evidence.sources}))
+            if evidence.sources
+            else "unavailable"
+        ),
+    ]
+    if evidence.bars:
+        lines.append(
+            f"Returned Bar Range  : {evidence.bars[0].trading_date} to "
+            f"{evidence.bars[-1].trading_date}"
+        )
+    for action in evidence.corporate_actions:
+        lines.append(
+            f"  - {action.ex_date} {action.action_type}: {action.purpose}"
+        )
+    lines.extend(f"History Warning     : {warning}" for warning in evidence.warnings)
+    return lines
 
 
 def format_analysis_report(response: AnalyzeStockResponse) -> str:
@@ -55,6 +85,18 @@ def format_analysis_report(response: AnalyzeStockResponse) -> str:
 
     if metrics.missing_fields:
         lines.append(f"  Missing Inputs     : {', '.join(metrics.missing_fields)}")
+
+    if response.market_history is not None:
+        lines.extend(_format_market_history(response.market_history))
+    elif response.market_history_error is not None:
+        lines.extend(
+            [
+                "",
+                "--- NSE Historical Evidence ---",
+                "History Status      : unavailable",
+                f"History Error       : {response.market_history_error}",
+            ]
+        )
 
     for result in response.agent_results:
         lines.extend(
@@ -97,6 +139,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=3,
         help="Investment horizon in years (default: 3)",
     )
+    parser.add_argument(
+        "--market-period",
+        choices=("3m", "6m", "1y", "2y"),
+        default="1y",
+        help="NSE historical-data period (default: 1y)",
+    )
     return parser
 
 
@@ -110,6 +158,9 @@ async def run_cli_async(
         symbol=args.symbol,
         exchange=Exchange(args.exchange),
         horizon_years=args.horizon,
+        market_period_months={"3m": 3, "6m": 6, "1y": 12, "2y": 24}[
+            args.market_period
+        ],
     )
     try:
         if use_case is not None:
@@ -120,6 +171,7 @@ async def run_cli_async(
                 runner = build_analyze_stock_use_case(
                     market_data=nse_research,
                     symbol_lookup=nse_research,
+                    market_research=nse_research,
                 )
                 response = await runner.execute(command)
         else:

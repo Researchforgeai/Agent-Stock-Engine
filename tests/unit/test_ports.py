@@ -1,13 +1,16 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from stock_analysis.app.domain import (
     AgentResult,
     AgentRole,
     AgentStatus,
+    CorporateActionEvent,
     EvidenceSnapshot,
     Exchange,
     FinancialPeriod,
+    MarketEvidenceStatus,
+    MarketHistoryEvidence,
     SourceReference,
 )
 from stock_analysis.app.ports import (
@@ -15,6 +18,7 @@ from stock_analysis.app.ports import (
     FinancialStatementsBatch,
     MarketDataPort,
     MarketQuoteSnapshot,
+    MarketResearchDataPort,
     ResearchWorkflowPort,
     SymbolLookupPort,
     SymbolMatch,
@@ -55,6 +59,30 @@ class FakeSymbolLookup:
         return (SymbolMatch(symbol=query.strip().upper()),)
 
 
+class FakeMarketResearch:
+    async def fetch_market_history(
+        self, symbol: str, exchange: Exchange, *, months: int, end_date: date
+    ) -> MarketHistoryEvidence:
+        return MarketHistoryEvidence(
+            symbol=symbol,
+            exchange=exchange,
+            from_date=date(2025, 1, 1),
+            to_date=end_date,
+            bars=(),
+            corporate_actions=(
+                CorporateActionEvent(
+                    ex_date=date(2025, 5, 1),
+                    action_type="DIVIDEND",
+                    purpose="Dividend",
+                    adjustment_factor=1.0,
+                ),
+            ),
+            history_status=MarketEvidenceStatus.AVAILABLE,
+            corporate_actions_status=MarketEvidenceStatus.AVAILABLE,
+            sources=(),
+        )
+
+
 class FakeWorkflowRunner:
     async def run(self, snapshot: EvidenceSnapshot) -> tuple[AgentResult, ...]:
         return (
@@ -75,6 +103,7 @@ class OutboundPortsContractTests(unittest.TestCase):
         self.assertIsInstance(FakeFinancialAdapter(), FinancialDataPort)
         self.assertIsInstance(FakeMarketAdapter(), MarketDataPort)
         self.assertIsInstance(FakeSymbolLookup(), SymbolLookupPort)
+        self.assertIsInstance(FakeMarketResearch(), MarketResearchDataPort)
         self.assertIsInstance(FakeWorkflowRunner(), ResearchWorkflowPort)
 
 

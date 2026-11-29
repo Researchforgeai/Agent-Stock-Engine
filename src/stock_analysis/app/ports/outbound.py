@@ -11,6 +11,7 @@ from stock_analysis.app.domain import (
     EvidenceSnapshot,
     Exchange,
     FinancialPeriod,
+    MarketHistoryEvidence,
     SourceReference,
 )
 
@@ -83,6 +84,20 @@ class SymbolLookupPort(Protocol):
     """Port for finding listed symbols from a user-provided query."""
 
     async def lookup_symbols(self, query: str) -> tuple[SymbolMatch, ...]: ...
+
+
+@runtime_checkable
+class MarketResearchDataPort(Protocol):
+    """Port for retrieving historical prices and corporate-action evidence."""
+
+    async def fetch_market_history(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        months: int,
+        end_date: date,
+    ) -> MarketHistoryEvidence: ...
 
 
 @runtime_checkable

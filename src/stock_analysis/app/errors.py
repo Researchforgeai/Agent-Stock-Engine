@@ -5,6 +5,10 @@ from __future__ import annotations
 from stock_analysis.app.ports import SymbolMatch
 
 
+class MarketResearchError(RuntimeError):
+    """Raised when market research data cannot be validated or retrieved."""
+
+
 class SymbolNotFoundError(LookupError):
     """Raised when a user query does not resolve to a listed symbol."""
 

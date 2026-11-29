@@ -1,22 +1,29 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from stock_analysis.app import (
     AnalyzeStockCommand,
     AnalyzeStockUseCase,
+    MarketResearchError,
 )
 from stock_analysis.app.domain import (
     AgentResult,
     AgentRole,
     AgentStatus,
+    CorporateActionEvent,
     EvidenceSnapshot,
     Exchange,
     FinancialPeriod,
+    MarketEvidenceStatus,
+    MarketHistoryEvidence,
     PublicationStatus,
     SourceReference,
 )
-from stock_analysis.app.ports import FinancialStatementsBatch, MarketQuoteSnapshot
-from stock_analysis.app.ports import SymbolMatch
+from stock_analysis.app.ports import (
+    FinancialStatementsBatch,
+    MarketQuoteSnapshot,
+    SymbolMatch,
+)
 
 
 class StubFinancialData:
@@ -69,6 +76,31 @@ class StubSymbolLookup:
         return (SymbolMatch(symbol=query.strip().upper()),)
 
 
+class StubMarketResearch:
+    def __init__(
+        self,
+        evidence: MarketHistoryEvidence | None = None,
+        error: str | None = None,
+    ) -> None:
+        self.evidence = evidence
+        self.error = error
+        self.calls: list[tuple[str, Exchange, int, date]] = []
+
+    async def fetch_market_history(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        months: int,
+        end_date: date,
+    ) -> MarketHistoryEvidence:
+        self.calls.append((symbol, exchange, months, end_date))
+        if self.error is not None:
+            raise MarketResearchError(self.error)
+        assert self.evidence is not None
+        return self.evidence
+
+
 class StubWorkflow:
     def __init__(self, status: AgentStatus, missing_evidence: tuple[str, ...] = ()) -> None:
         self._status = status
@@ -105,6 +137,13 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
                 total_equity=1000.0,
             ),
         )
+
+    def test_command_rejects_out_of_range_market_period(self):
+        with self.assertRaisesRegex(ValueError, "market_period_months"):
+            AnalyzeStockCommand(symbol="INFY", market_period_months=25)
+
+        with self.assertRaisesRegex(ValueError, "market_period_months"):
+            AnalyzeStockCommand(symbol="INFY", market_period_months=True)
 
     async def test_publishes_when_metrics_price_and_agent_are_complete(self):
         workflow = StubWorkflow(status=AgentStatus.COMPLETE)
@@ -201,11 +240,13 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bse_request_does_not_use_nse_symbol_lookup(self):
         lookup = StubSymbolLookup(())
+        market_research = StubMarketResearch(error="must not be called for BSE")
         use_case = AnalyzeStockUseCase(
             financial_data=StubFinancialData(self._complete_periods()),
             market_data=StubMarketData(last_price=1820.0),
             research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
             symbol_lookup=lookup,
+            market_research=market_research,
         )
 
         response = await use_case.execute(
@@ -214,6 +255,59 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.snapshot.exchange, Exchange.BSE)
         self.assertEqual(lookup.queries, [])
+        self.assertEqual(market_research.calls, [])
+
+    async def test_includes_market_history_for_nse_requests(self):
+        evidence = MarketHistoryEvidence(
+            symbol="INFY",
+            exchange=Exchange.NSE,
+            from_date=date(2025, 11, 29),
+            to_date=date(2026, 11, 29),
+            bars=(),
+            corporate_actions=(
+                CorporateActionEvent(
+                    ex_date=date(2026, 5, 1),
+                    action_type="DIVIDEND",
+                    purpose="Dividend",
+                    adjustment_factor=1.0,
+                ),
+            ),
+            history_status=MarketEvidenceStatus.AVAILABLE,
+            corporate_actions_status=MarketEvidenceStatus.AVAILABLE,
+            sources=(),
+        )
+        market_research = StubMarketResearch(evidence=evidence)
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=StubSymbolLookup(),
+            market_research=market_research,
+        )
+
+        response = await use_case.execute(
+            AnalyzeStockCommand(symbol="infy", market_period_months=6)
+        )
+
+        self.assertIs(response.market_history, evidence)
+        self.assertIsNone(response.market_history_error)
+        self.assertEqual(market_research.calls[0][:3], ("INFY", Exchange.NSE, 6))
+
+    async def test_market_history_failure_is_reported_without_discarding_analysis(self):
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=StubSymbolLookup(),
+            market_research=StubMarketResearch(error="history payload was invalid"),
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
+
+        self.assertIsNone(response.market_history)
+        self.assertEqual(response.market_history_error, "history payload was invalid")
+        self.assertEqual(response.market_quote.last_price, 1820.0)
+        self.assertEqual(response.snapshot.periods, self._complete_periods())
 
 
 if __name__ == "__main__":

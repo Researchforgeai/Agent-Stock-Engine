@@ -13,17 +13,27 @@ from stock_analysis.app.domain.enums import (
     AgentRole,
     AgentStatus,
     Exchange,
+    MarketEvidenceStatus,
     PublicationStatus,
+)
+from stock_analysis.app.domain.market_data import (
+    CorporateActionEvent,
+    HistoricalPriceBar,
+    MarketHistoryEvidence,
 )
 
 __all__ = [
     "AgentResult",
     "AgentRole",
     "AgentStatus",
+    "CorporateActionEvent",
     "EvidenceSnapshot",
     "Exchange",
     "FinancialPeriod",
     "FundamentalMetrics",
+    "HistoricalPriceBar",
+    "MarketEvidenceStatus",
+    "MarketHistoryEvidence",
     "PublicationStatus",
     "SourceReference",
     "build_evidence_snapshot",

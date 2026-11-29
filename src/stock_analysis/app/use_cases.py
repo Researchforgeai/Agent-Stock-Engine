@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from stock_analysis.app.commands import AnalyzeStockCommand
-from stock_analysis.app.errors import AmbiguousSymbolError, SymbolNotFoundError
+from stock_analysis.app.errors import (
+    AmbiguousSymbolError,
+    MarketResearchError,
+    SymbolNotFoundError,
+)
 from stock_analysis.app.domain import (
     AgentResult,
     AgentStatus,
     EvidenceSnapshot,
     Exchange,
+    MarketHistoryEvidence,
     PublicationStatus,
     build_evidence_snapshot,
 )
@@ -19,6 +26,7 @@ from stock_analysis.app.ports import (
     FinancialDataPort,
     MarketDataPort,
     MarketQuoteSnapshot,
+    MarketResearchDataPort,
     ResearchWorkflowPort,
     SymbolLookupPort,
     SymbolMatch,
@@ -34,6 +42,8 @@ class AnalyzeStockResponse:
     agent_results: tuple[AgentResult, ...]
     publication_status: PublicationStatus
     publication_reasons: tuple[str, ...]
+    market_history: MarketHistoryEvidence | None = None
+    market_history_error: str | None = None
 
 
 def _evaluate_publication_status(
@@ -108,11 +118,13 @@ class AnalyzeStockUseCase:
         market_data: MarketDataPort,
         research_workflow: ResearchWorkflowPort,
         symbol_lookup: SymbolLookupPort | None = None,
+        market_research: MarketResearchDataPort | None = None,
     ) -> None:
         self._financial_data = financial_data
         self._market_data = market_data
         self._research_workflow = research_workflow
         self._symbol_lookup = symbol_lookup
+        self._market_research = market_research
 
     async def execute(self, command: AnalyzeStockCommand) -> AnalyzeStockResponse:
         symbol = command.symbol
@@ -122,10 +134,12 @@ class AnalyzeStockUseCase:
             matches = await self._symbol_lookup.lookup_symbols(command.symbol)
             symbol = _resolve_symbol(command.symbol, matches)
 
-        financial_batch, market_quote = await asyncio.gather(
+        financial_batch, market_quote, history_result = await asyncio.gather(
             self._financial_data.fetch_financials(symbol, command.exchange),
             self._market_data.fetch_market_snapshot(symbol, command.exchange),
+            self._fetch_optional_market_history(symbol, command),
         )
+        market_history, market_history_error = history_result
 
         price_note = (
             f"Latest market price: {market_quote.last_price} {market_quote.currency}"
@@ -153,4 +167,24 @@ class AnalyzeStockUseCase:
             agent_results=agent_results,
             publication_status=publication_status,
             publication_reasons=publication_reasons,
+            market_history=market_history,
+            market_history_error=market_history_error,
         )
+
+    async def _fetch_optional_market_history(
+        self,
+        symbol: str,
+        command: AnalyzeStockCommand,
+    ) -> tuple[MarketHistoryEvidence | None, str | None]:
+        if self._market_research is None or command.exchange is not Exchange.NSE:
+            return None, None
+        try:
+            evidence = await self._market_research.fetch_market_history(
+                symbol,
+                command.exchange,
+                months=command.market_period_months,
+                end_date=datetime.now(ZoneInfo("Asia/Kolkata")).date(),
+            )
+        except MarketResearchError as exc:
+            return None, str(exc)
+        return evidence, None

@@ -1,26 +1,37 @@
 import json
 import unittest
+from datetime import date
 
 from stock_analysis.adapters.outbound.mcp import (
     NseMcpResult,
     NseMcpServer,
     NseMcpTool,
+    NseMcpToolError,
     NseMarketDataError,
     NseMarketResearchAdapter,
 )
-from stock_analysis.app.domain import Exchange
-from stock_analysis.app.ports import MarketDataPort, SymbolLookupPort
+from stock_analysis.app.domain import Exchange, MarketEvidenceStatus
+from stock_analysis.app.ports import (
+    MarketDataPort,
+    MarketResearchDataPort,
+    SymbolLookupPort,
+)
 
 
-def _tool(server: NseMcpServer, name: str, argument: str) -> NseMcpTool:
+def _tool(server: NseMcpServer, name: str, *arguments: str) -> NseMcpTool:
     return NseMcpTool(
         server=server,
         name=name,
         description=None,
         input_schema={
             "type": "object",
-            "properties": {argument: {"type": "string"}},
-            "required": [argument],
+            "properties": {
+                argument: {
+                    "type": "integer" if argument == "months" else "string"
+                }
+                for argument in arguments
+            },
+            "required": list(arguments),
         },
     )
 
@@ -32,12 +43,51 @@ def _json_result(payload: dict) -> NseMcpResult:
     )
 
 
+def _price_bar(trading_date: str, *, close: float = 100.0) -> dict:
+    return {
+        "symbol": "TCS",
+        "series": "EQ",
+        "open": close - 1,
+        "high": close + 2,
+        "low": close - 2,
+        "close": close,
+        "volume": 1200,
+        "date": trading_date,
+    }
+
+
+def _history_page(
+    trading_date: str,
+    *,
+    next_end_date: str | None = None,
+    close: float = 100.0,
+) -> NseMcpResult:
+    payload = {"data": [_price_bar(trading_date, close=close)]}
+    if next_end_date is not None:
+        payload["next_end_date"] = next_end_date
+    return _json_result(payload)
+
+
 class FakeNseMcpClient:
     def __init__(self, *, tools=None, responses=None):
         self._tools = tools or (
             _tool(NseMcpServer.BHAVCOPY, "search_symbols", "query"),
             _tool(NseMcpServer.BHAVCOPY, "nse_lookup_symbol", "query"),
             _tool(NseMcpServer.CM_MARKET, "cm_get_stock_quote", "symbol"),
+            _tool(
+                NseMcpServer.BHAVCOPY,
+                "get_corporate_actions",
+                "symbol",
+                "fromDate",
+                "toDate",
+            ),
+            _tool(
+                NseMcpServer.BHAVCOPY,
+                "get_stock_history",
+                "symbol",
+                "months",
+                "endDate",
+            ),
         )
         self._responses = responses or {}
         self.calls = []
@@ -50,6 +100,10 @@ class FakeNseMcpClient:
     async def call_tool(self, server, name, arguments):
         self.calls.append((server, name, arguments))
         response = self._responses.get((server, name))
+        if isinstance(response, list):
+            if not response:
+                raise AssertionError(f"No responses left for {server}/{name}")
+            response = response.pop(0)
         if isinstance(response, Exception):
             raise response
         if response is None:
@@ -62,6 +116,7 @@ class NseMarketResearchAdapterTests(unittest.IsolatedAsyncioTestCase):
         adapter = NseMarketResearchAdapter(FakeNseMcpClient())
 
         self.assertIsInstance(adapter, MarketDataPort)
+        self.assertIsInstance(adapter, MarketResearchDataPort)
         self.assertIsInstance(adapter, SymbolLookupPort)
 
     async def test_search_symbols_returns_normalized_candidates(self):
@@ -168,6 +223,273 @@ class NseMarketResearchAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.latest_timestamp.hour, 16)
         self.assertEqual(snapshot.sources[0].provider, "nse-mcp")
 
+    async def test_history_fetches_actions_first_then_follows_three_month_chunks(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {
+                        "symbol": "TCS",
+                        "from": "2025-11-29",
+                        "to": "2026-11-29",
+                        "count": 1,
+                        "actions": [
+                            {
+                                "exDate": "2026-07-01",
+                                "actionType": "BONUS",
+                                "purpose": "1:1 Bonus",
+                                "adjustmentFactor": 0.5,
+                            }
+                        ],
+                    }
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27", next_end_date="2026-08-28", close=104),
+                    _history_page("2026-08-28", next_end_date="2026-05-28", close=103),
+                    _history_page("2026-05-28", next_end_date="2026-02-27", close=102),
+                    _history_page("2026-02-27", close=101),
+                ],
+            }
+        )
+        adapter = NseMarketResearchAdapter(client)
+
+        evidence = await adapter.fetch_market_history(
+            "tcs",
+            Exchange.NSE,
+            months=12,
+            end_date=date(2026, 11, 29),
+        )
+
+        self.assertEqual(evidence.from_date, date(2025, 11, 29))
+        self.assertEqual(evidence.history_status, MarketEvidenceStatus.AVAILABLE)
+        self.assertEqual(
+            evidence.corporate_actions_status,
+            MarketEvidenceStatus.AVAILABLE,
+        )
+        self.assertEqual(len(evidence.bars), 4)
+        self.assertEqual(
+            [bar.trading_date.isoformat() for bar in evidence.bars],
+            ["2026-02-27", "2026-05-28", "2026-08-28", "2026-11-27"],
+        )
+        self.assertEqual(evidence.bars[-1].close_price, 104.0)
+        self.assertEqual(evidence.bars[-1].volume, 1200)
+        self.assertEqual(len(evidence.corporate_actions), 1)
+        self.assertEqual(evidence.corporate_actions[0].adjustment_factor, 0.5)
+        self.assertEqual(
+            [call[1] for call in client.calls],
+            [
+                "get_corporate_actions",
+                "get_stock_history",
+                "get_stock_history",
+                "get_stock_history",
+                "get_stock_history",
+            ],
+        )
+        self.assertEqual(
+            [call[2]["months"] for call in client.calls[1:]],
+            [3, 3, 3, 3],
+        )
+
+    async def test_distinguishes_empty_actions_from_failed_lookup(self):
+        empty_actions_client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27")
+                ],
+            }
+        )
+        failed_actions_client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"error": "NSE corporate action service unavailable"}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27")
+                ],
+            }
+        )
+
+        empty_result = await NseMarketResearchAdapter(
+            empty_actions_client
+        ).fetch_market_history(
+            "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+        )
+        failed_result = await NseMarketResearchAdapter(
+            failed_actions_client
+        ).fetch_market_history(
+            "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(
+            empty_result.corporate_actions_status,
+            MarketEvidenceStatus.AVAILABLE,
+        )
+        self.assertEqual(empty_result.corporate_actions, ())
+        self.assertEqual(
+            failed_result.corporate_actions_status,
+            MarketEvidenceStatus.UNAVAILABLE,
+        )
+        self.assertEqual(failed_result.corporate_actions, ())
+        self.assertTrue(failed_result.warnings)
+        self.assertEqual(failed_result.history_status, MarketEvidenceStatus.AVAILABLE)
+
+    async def test_marks_history_partial_when_pagination_ends_early(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27")
+                ],
+            }
+        )
+        adapter = NseMarketResearchAdapter(client)
+
+        evidence = await adapter.fetch_market_history(
+            "TCS", Exchange.NSE, months=6, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(evidence.history_status, MarketEvidenceStatus.PARTIAL)
+        self.assertEqual(len(evidence.bars), 1)
+        self.assertTrue(any("pagination ended" in warning for warning in evidence.warnings))
+
+    async def test_rejects_non_advancing_history_cursor(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27", next_end_date="2026-11-29")
+                ],
+            }
+        )
+
+        with self.assertRaisesRegex(NseMarketDataError, "did not advance"):
+            await NseMarketResearchAdapter(client).fetch_market_history(
+                "TCS", Exchange.NSE, months=6, end_date=date(2026, 11, 29)
+            )
+
+    async def test_deduplicates_identical_bars_at_chunk_boundaries(self):
+        overlapping_page = _json_result(
+            {
+                "data": [
+                    _price_bar("2026-11-27"),
+                    _price_bar("2026-08-28", close=99),
+                ]
+            }
+        )
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27", next_end_date="2026-08-28"),
+                    overlapping_page,
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(client).fetch_market_history(
+            "TCS", Exchange.NSE, months=6, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(len(evidence.bars), 2)
+
+    async def test_corporate_action_tool_failure_is_reported_but_history_is_retained(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): NseMcpToolError(
+                    "NSE corporate action server unavailable"
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27")
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(client).fetch_market_history(
+            "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(
+            evidence.corporate_actions_status,
+            MarketEvidenceStatus.UNAVAILABLE,
+        )
+        self.assertEqual(evidence.history_status, MarketEvidenceStatus.AVAILABLE)
+        self.assertEqual(len(evidence.bars), 1)
+        self.assertIn("get_corporate_actions", client.calls[0][1])
+
+    async def test_corporate_action_warning_marks_coverage_partial(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {
+                        "symbol": "TCS",
+                        "actions": [],
+                        "warning": "Some older events could not be verified",
+                    }
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27")
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(client).fetch_market_history(
+            "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(
+            evidence.corporate_actions_status,
+            MarketEvidenceStatus.PARTIAL,
+        )
+        self.assertTrue(any("coverage is incomplete" in warning for warning in evidence.warnings))
+
+    async def test_history_tool_failure_preserves_completed_chunks_as_partial(self):
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27", next_end_date="2026-08-28"),
+                    NseMcpToolError("history server unavailable"),
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(client).fetch_market_history(
+            "TCS", Exchange.NSE, months=6, end_date=date(2026, 11, 29)
+        )
+
+        self.assertEqual(evidence.history_status, MarketEvidenceStatus.PARTIAL)
+        self.assertEqual(len(evidence.bars), 1)
+        self.assertTrue(any("retrieval failed" in warning for warning in evidence.warnings))
+
+    async def test_rejects_inconsistent_ohlc_data(self):
+        invalid_bar = _price_bar("2026-11-27")
+        invalid_bar["high"] = 99
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _json_result({"data": [invalid_bar]})
+                ],
+            }
+        )
+
+        with self.assertRaisesRegex(NseMarketDataError, "inconsistent OHLC"):
+            await NseMarketResearchAdapter(client).fetch_market_history(
+                "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+            )
+
     async def test_quote_rejects_mismatched_response_symbol(self):
         client = FakeNseMcpClient(
             responses={
@@ -228,6 +550,30 @@ class NseMarketResearchAdapterTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(NseMarketDataError, "incompatible input schema"):
             NseMarketResearchAdapter(FakeNseMcpClient(tools=tools))
+
+    async def test_missing_history_tools_do_not_disable_symbol_lookup(self):
+        tools = (
+            _tool(NseMcpServer.BHAVCOPY, "search_symbols", "query"),
+            _tool(NseMcpServer.BHAVCOPY, "nse_lookup_symbol", "query"),
+            _tool(NseMcpServer.CM_MARKET, "cm_get_stock_quote", "symbol"),
+        )
+        client = FakeNseMcpClient(
+            tools=tools,
+            responses={
+                (NseMcpServer.BHAVCOPY, "search_symbols"): _json_result(
+                    {"results": [{"symbol": "TCS"}]}
+                )
+            },
+        )
+        adapter = NseMarketResearchAdapter(client)
+
+        matches = await adapter.lookup_symbols("TCS")
+
+        self.assertEqual(matches[0].symbol, "TCS")
+        with self.assertRaisesRegex(NseMarketDataError, "get_corporate_actions"):
+            await adapter.fetch_market_history(
+                "TCS", Exchange.NSE, months=3, end_date=date(2026, 11, 29)
+            )
 
     async def test_rejects_bse_quote_requests(self):
         adapter = NseMarketResearchAdapter(FakeNseMcpClient())

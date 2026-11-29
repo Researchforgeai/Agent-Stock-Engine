@@ -16,8 +16,10 @@ from stock_analysis.app.domain import (
     FinancialPeriod,
     MarketEvidenceStatus,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
     PublicationStatus,
     SourceReference,
+    VolumeAnalysisEvidence,
 )
 from stock_analysis.app.ports import (
     FinancialStatementsBatch,
@@ -81,9 +83,11 @@ class StubMarketResearch:
         self,
         evidence: MarketHistoryEvidence | None = None,
         error: str | None = None,
+        technical_error: str | None = None,
     ) -> None:
         self.evidence = evidence
         self.error = error
+        self.technical_error = technical_error
         self.calls: list[tuple[str, Exchange, int, date]] = []
 
     async def fetch_market_history(
@@ -99,6 +103,39 @@ class StubMarketResearch:
             raise MarketResearchError(self.error)
         assert self.evidence is not None
         return self.evidence
+
+    async def fetch_technical_evidence(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        history: MarketHistoryEvidence,
+    ) -> MarketTechnicalEvidence:
+        if self.technical_error is not None:
+            raise MarketResearchError(self.technical_error)
+        return MarketTechnicalEvidence(
+            symbol=symbol,
+            exchange=exchange,
+            moving_averages=(),
+            volume_analysis=VolumeAnalysisEvidence(
+                requested_days=30,
+                days_analysed=None,
+                average_volume=None,
+                maximum_volume=None,
+                minimum_volume=None,
+                last_volume=None,
+                last_vs_average_percent=None,
+                volume_spike_days=None,
+                recent_days=(),
+                as_of_date=None,
+                status=MarketEvidenceStatus.UNAVAILABLE,
+                warnings=("not configured in test",),
+            ),
+            corporate_actions_from_date=history.from_date,
+            corporate_actions_status=history.corporate_actions_status,
+            corporate_actions=history.corporate_actions,
+            sources=(),
+        )
 
 
 class StubWorkflow:
@@ -291,7 +328,42 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(response.market_history, evidence)
         self.assertIsNone(response.market_history_error)
+        self.assertIsNotNone(response.market_technical_evidence)
+        self.assertIsNone(response.market_technical_error)
         self.assertEqual(market_research.calls[0][:3], ("INFY", Exchange.NSE, 6))
+
+    async def test_technical_failure_is_reported_without_discarding_history_or_analysis(self):
+        evidence = MarketHistoryEvidence(
+            symbol="INFY",
+            exchange=Exchange.NSE,
+            from_date=date(2025, 11, 29),
+            to_date=date(2026, 11, 29),
+            bars=(),
+            corporate_actions=(),
+            history_status=MarketEvidenceStatus.AVAILABLE,
+            corporate_actions_status=MarketEvidenceStatus.AVAILABLE,
+            sources=(),
+        )
+        market_research = StubMarketResearch(
+            evidence=evidence, technical_error="volume response was invalid"
+        )
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=StubSymbolLookup(),
+            market_research=market_research,
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
+
+        self.assertIs(response.market_history, evidence)
+        self.assertIsNone(response.market_technical_evidence)
+        self.assertEqual(
+            response.market_technical_error, "volume response was invalid"
+        )
+        self.assertEqual(response.market_quote.last_price, 1820.0)
+        self.assertEqual(response.snapshot.periods, self._complete_periods())
 
     async def test_market_history_failure_is_reported_without_discarding_analysis(self):
         use_case = AnalyzeStockUseCase(

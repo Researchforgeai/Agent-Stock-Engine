@@ -1,6 +1,7 @@
 import json
 import unittest
-from datetime import date
+from datetime import date, timedelta
+from statistics import fmean
 
 from stock_analysis.adapters.outbound.mcp import (
     NseMcpResult,
@@ -10,7 +11,13 @@ from stock_analysis.adapters.outbound.mcp import (
     NseMarketDataError,
     NseMarketResearchAdapter,
 )
-from stock_analysis.app.domain import Exchange, MarketEvidenceStatus
+from stock_analysis.app.domain import (
+    CorporateActionEvent,
+    Exchange,
+    HistoricalPriceBar,
+    MarketEvidenceStatus,
+    MarketHistoryEvidence,
+)
 from stock_analysis.app.ports import (
     MarketDataPort,
     MarketResearchDataPort,
@@ -27,7 +34,9 @@ def _tool(server: NseMcpServer, name: str, *arguments: str) -> NseMcpTool:
             "type": "object",
             "properties": {
                 argument: {
-                    "type": "integer" if argument == "months" else "string"
+                    "type": "integer"
+                    if argument in {"days", "months"}
+                    else "string"
                 }
                 for argument in arguments
             },
@@ -40,6 +49,73 @@ def _json_result(payload: dict) -> NseMcpResult:
     return NseMcpResult(
         structured_content=None,
         content=({"type": "text", "text": json.dumps(payload)},),
+    )
+
+
+def _scalar_result(value: float) -> NseMcpResult:
+    return NseMcpResult(
+        structured_content=None,
+        content=({"type": "text", "text": str(value)},),
+    )
+
+
+def _technical_history(
+    *,
+    days: int = 200,
+    from_date: date = date(2025, 11, 27),
+    actions: tuple[CorporateActionEvent, ...] = (),
+) -> MarketHistoryEvidence:
+    to_date = date(2026, 11, 27)
+    bars = tuple(
+        HistoricalPriceBar(
+            trading_date=to_date - timedelta(days=days - index - 1),
+            open_price=float(index + 100),
+            high_price=float(index + 101),
+            low_price=float(index + 99),
+            close_price=float(index + 100),
+            volume=index + 100,
+            series="EQ",
+        )
+        for index in range(days)
+    )
+    return MarketHistoryEvidence(
+        symbol="TCS",
+        exchange=Exchange.NSE,
+        from_date=from_date,
+        to_date=to_date,
+        bars=bars,
+        corporate_actions=actions,
+        history_status=MarketEvidenceStatus.AVAILABLE,
+        corporate_actions_status=MarketEvidenceStatus.AVAILABLE,
+        sources=(),
+    )
+
+
+def _volume_result(bars: tuple[HistoricalPriceBar, ...]) -> NseMcpResult:
+    window = bars[-30:]
+    average = fmean(bar.volume for bar in window)
+    recent = [
+        {
+            "date": bar.trading_date.isoformat(),
+            "volume": bar.volume,
+            "vs_avg_pct": (bar.volume / average - 1) * 100,
+            "close": bar.close_price,
+            "pct_change": 0.0,
+        }
+        for bar in window[-5:]
+    ]
+    return _json_result(
+        {
+            "symbol": "TCS",
+            "days_analysed": 30,
+            "avg_volume": average,
+            "max_volume": max(bar.volume for bar in window),
+            "min_volume": min(bar.volume for bar in window),
+            "last_volume": window[-1].volume,
+            "last_vs_avg_pct": (window[-1].volume / average - 1) * 100,
+            "volume_spike_days": sum(bar.volume > 2 * average for bar in window),
+            "recent_5_days": recent,
+        }
     )
 
 
@@ -87,6 +163,18 @@ class FakeNseMcpClient:
                 "symbol",
                 "months",
                 "endDate",
+            ),
+            _tool(
+                NseMcpServer.BHAVCOPY,
+                "moving_average",
+                "symbol",
+                "days",
+            ),
+            _tool(
+                NseMcpServer.BHAVCOPY,
+                "get_volume_analysis",
+                "symbol",
+                "days",
             ),
         )
         self._responses = responses or {}
@@ -288,6 +376,156 @@ class NseMarketResearchAdapterTests(unittest.IsolatedAsyncioTestCase):
             [call[2]["months"] for call in client.calls[1:]],
             [3, 3, 3, 3],
         )
+
+    async def test_fetches_and_cross_checks_technical_evidence(self):
+        history = _technical_history()
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "moving_average"): [
+                    _scalar_result(fmean(bar.close_price for bar in history.bars[-days:]))
+                    for days in (20, 50, 100, 200)
+                ],
+                (NseMcpServer.BHAVCOPY, "get_volume_analysis"): [
+                    _volume_result(history.bars)
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(
+            client
+        ).fetch_technical_evidence("tcs", Exchange.NSE, history=history)
+
+        self.assertEqual(
+            [metric.days for metric in evidence.moving_averages],
+            [20, 50, 100, 200],
+        )
+        self.assertTrue(
+            all(metric.status is MarketEvidenceStatus.AVAILABLE for metric in evidence.moving_averages)
+        )
+        self.assertEqual(
+            [metric.value for metric in evidence.moving_averages],
+            [
+                fmean(bar.close_price for bar in history.bars[-days:])
+                for days in (20, 50, 100, 200)
+            ],
+        )
+        self.assertEqual(evidence.volume_analysis.status, MarketEvidenceStatus.AVAILABLE)
+        self.assertEqual(evidence.volume_analysis.days_analysed, 30)
+        self.assertEqual(evidence.volume_analysis.last_volume, history.bars[-1].volume)
+        self.assertEqual(evidence.volume_analysis.as_of_date, history.bars[-1].trading_date)
+        self.assertEqual(
+            [call[1] for call in client.calls],
+            ["moving_average"] * 4 + ["get_volume_analysis"],
+        )
+
+    async def test_marks_split_bonus_overlap_and_short_history_as_partial(self):
+        action = CorporateActionEvent(
+            ex_date=date(2026, 11, 10),
+            action_type="BONUS",
+            purpose="1:1 Bonus",
+            adjustment_factor=0.5,
+        )
+        history = _technical_history(days=30, from_date=date(2026, 8, 27), actions=(action,))
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "moving_average"): [
+                    _scalar_result(100.0) for _ in (20, 50, 100, 200)
+                ],
+                (NseMcpServer.BHAVCOPY, "get_volume_analysis"): [
+                    _volume_result(history.bars)
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(
+            client
+        ).fetch_technical_evidence("TCS", Exchange.NSE, history=history)
+
+        self.assertEqual(evidence.corporate_actions_status, MarketEvidenceStatus.AVAILABLE)
+        self.assertEqual(evidence.corporate_actions_from_date, date(2025, 11, 27))
+        self.assertEqual(evidence.moving_averages[0].status, MarketEvidenceStatus.PARTIAL)
+        self.assertTrue(
+            any(
+                "bonus event" in warning.lower()
+                for warning in evidence.moving_averages[0].warnings
+            )
+        )
+        self.assertEqual(evidence.moving_averages[-1].status, MarketEvidenceStatus.PARTIAL)
+        self.assertEqual(evidence.volume_analysis.status, MarketEvidenceStatus.PARTIAL)
+        action_call = client.calls[0]
+        self.assertEqual(action_call[1], "get_corporate_actions")
+        self.assertEqual(action_call[2]["fromDate"], "2025-11-27")
+        self.assertEqual(action_call[2]["toDate"], "2026-08-26")
+
+    async def test_malformed_volume_does_not_discard_moving_averages(self):
+        history = _technical_history()
+        client = FakeNseMcpClient(
+            responses={
+                (NseMcpServer.BHAVCOPY, "moving_average"): [
+                    _scalar_result(fmean(bar.close_price for bar in history.bars[-days:]))
+                    for days in (20, 50, 100, 200)
+                ],
+                (NseMcpServer.BHAVCOPY, "get_volume_analysis"): [
+                    _json_result({"symbol": "TCS", "days_analysed": 30})
+                ],
+            }
+        )
+
+        evidence = await NseMarketResearchAdapter(
+            client
+        ).fetch_technical_evidence("TCS", Exchange.NSE, history=history)
+
+        self.assertTrue(
+            all(metric.status is MarketEvidenceStatus.AVAILABLE for metric in evidence.moving_averages)
+        )
+        self.assertEqual(
+            evidence.volume_analysis.status, MarketEvidenceStatus.UNAVAILABLE
+        )
+        self.assertTrue(
+            any("avg_volume" in warning for warning in evidence.volume_analysis.warnings)
+        )
+
+    async def test_missing_technical_tools_are_optional_and_reported(self):
+        tools = tuple(
+            tool
+            for tool in FakeNseMcpClient().list_tools()
+            if tool.name not in {"moving_average", "get_volume_analysis"}
+        )
+        client = FakeNseMcpClient(
+            tools=tools,
+            responses={
+                (NseMcpServer.BHAVCOPY, "get_corporate_actions"): _json_result(
+                    {"symbol": "TCS", "actions": []}
+                ),
+                (NseMcpServer.BHAVCOPY, "get_stock_history"): [
+                    _history_page("2026-11-27", next_end_date="2026-08-27"),
+                    _history_page("2026-08-27", next_end_date="2026-05-27"),
+                    _history_page("2026-05-27", next_end_date="2026-02-27"),
+                    _history_page("2026-02-27"),
+                ],
+            },
+        )
+        adapter = NseMarketResearchAdapter(client)
+        history = await adapter.fetch_market_history(
+            "TCS", Exchange.NSE, months=12, end_date=date(2026, 11, 29)
+        )
+
+        evidence = await adapter.fetch_technical_evidence(
+            "TCS", Exchange.NSE, history=history
+        )
+
+        self.assertEqual(history.history_status, MarketEvidenceStatus.AVAILABLE)
+        self.assertTrue(
+            all(metric.status is MarketEvidenceStatus.UNAVAILABLE for metric in evidence.moving_averages)
+        )
+        self.assertEqual(
+            evidence.volume_analysis.status, MarketEvidenceStatus.UNAVAILABLE
+        )
+        self.assertTrue(evidence.moving_averages[0].warnings)
+        self.assertTrue(evidence.volume_analysis.warnings)
 
     async def test_distinguishes_empty_actions_from_failed_lookup(self):
         empty_actions_client = FakeNseMcpClient(

@@ -46,3 +46,58 @@ class MarketHistoryEvidence:
     corporate_actions_status: MarketEvidenceStatus
     sources: tuple[SourceReference, ...]
     warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MovingAverageEvidence:
+    """One provider-reported simple moving average."""
+
+    days: int
+    value: float | None
+    as_of_date: date | None
+    status: MarketEvidenceStatus
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class VolumeAnalysisDay:
+    """One recent daily volume observation from an NSE volume analysis."""
+
+    trading_date: date
+    volume: int
+    vs_average_percent: float
+    close_price: float
+    percent_change: float
+
+
+@dataclass(frozen=True)
+class VolumeAnalysisEvidence:
+    """Normalized volume summary and recent daily observations."""
+
+    requested_days: int
+    days_analysed: int | None
+    average_volume: float | None
+    maximum_volume: int | None
+    minimum_volume: int | None
+    last_volume: int | None
+    last_vs_average_percent: float | None
+    volume_spike_days: int | None
+    recent_days: tuple[VolumeAnalysisDay, ...]
+    as_of_date: date | None
+    status: MarketEvidenceStatus
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MarketTechnicalEvidence:
+    """Moving-average and volume evidence with corporate-action context."""
+
+    symbol: str
+    exchange: Exchange
+    moving_averages: tuple[MovingAverageEvidence, ...]
+    volume_analysis: VolumeAnalysisEvidence
+    corporate_actions_from_date: date
+    corporate_actions_status: MarketEvidenceStatus
+    corporate_actions: tuple[CorporateActionEvent, ...]
+    sources: tuple[SourceReference, ...]
+    warnings: tuple[str, ...] = ()

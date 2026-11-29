@@ -11,6 +11,7 @@ from stock_analysis.app.domain import (
     FinancialPeriod,
     MarketEvidenceStatus,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
     SourceReference,
 )
 from stock_analysis.app.ports import (
@@ -81,6 +82,15 @@ class FakeMarketResearch:
             corporate_actions_status=MarketEvidenceStatus.AVAILABLE,
             sources=(),
         )
+
+    async def fetch_technical_evidence(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        history: MarketHistoryEvidence,
+    ) -> MarketTechnicalEvidence:
+        raise NotImplementedError
 
 
 class FakeWorkflowRunner:

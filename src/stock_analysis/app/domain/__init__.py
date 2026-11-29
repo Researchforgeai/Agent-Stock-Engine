@@ -20,6 +20,10 @@ from stock_analysis.app.domain.market_data import (
     CorporateActionEvent,
     HistoricalPriceBar,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
+    MovingAverageEvidence,
+    VolumeAnalysisDay,
+    VolumeAnalysisEvidence,
 )
 
 __all__ = [
@@ -34,8 +38,12 @@ __all__ = [
     "HistoricalPriceBar",
     "MarketEvidenceStatus",
     "MarketHistoryEvidence",
+    "MarketTechnicalEvidence",
+    "MovingAverageEvidence",
     "PublicationStatus",
     "SourceReference",
+    "VolumeAnalysisDay",
+    "VolumeAnalysisEvidence",
     "build_evidence_snapshot",
     "calculate_fundamental_metrics",
 ]

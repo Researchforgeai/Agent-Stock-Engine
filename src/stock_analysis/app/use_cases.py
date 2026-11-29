@@ -19,6 +19,7 @@ from stock_analysis.app.domain import (
     EvidenceSnapshot,
     Exchange,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
     PublicationStatus,
     build_evidence_snapshot,
 )
@@ -44,6 +45,8 @@ class AnalyzeStockResponse:
     publication_reasons: tuple[str, ...]
     market_history: MarketHistoryEvidence | None = None
     market_history_error: str | None = None
+    market_technical_evidence: MarketTechnicalEvidence | None = None
+    market_technical_error: str | None = None
 
 
 def _evaluate_publication_status(
@@ -140,6 +143,10 @@ class AnalyzeStockUseCase:
             self._fetch_optional_market_history(symbol, command),
         )
         market_history, market_history_error = history_result
+        technical_result = await self._fetch_optional_market_technical(
+            symbol, command.exchange, market_history
+        )
+        market_technical_evidence, market_technical_error = technical_result
 
         price_note = (
             f"Latest market price: {market_quote.last_price} {market_quote.currency}"
@@ -169,6 +176,8 @@ class AnalyzeStockUseCase:
             publication_reasons=publication_reasons,
             market_history=market_history,
             market_history_error=market_history_error,
+            market_technical_evidence=market_technical_evidence,
+            market_technical_error=market_technical_error,
         )
 
     async def _fetch_optional_market_history(
@@ -184,6 +193,26 @@ class AnalyzeStockUseCase:
                 command.exchange,
                 months=command.market_period_months,
                 end_date=datetime.now(ZoneInfo("Asia/Kolkata")).date(),
+            )
+        except MarketResearchError as exc:
+            return None, str(exc)
+        return evidence, None
+
+    async def _fetch_optional_market_technical(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        history: MarketHistoryEvidence | None,
+    ) -> tuple[MarketTechnicalEvidence | None, str | None]:
+        if (
+            self._market_research is None
+            or exchange is not Exchange.NSE
+            or history is None
+        ):
+            return None, None
+        try:
+            evidence = await self._market_research.fetch_technical_evidence(
+                symbol, exchange, history=history
             )
         except MarketResearchError as exc:
             return None, str(exc)

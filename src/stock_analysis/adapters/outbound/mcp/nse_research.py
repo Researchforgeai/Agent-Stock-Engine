@@ -6,7 +6,8 @@ import json
 import math
 from calendar import monthrange
 from collections.abc import Mapping
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from statistics import fmean
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -15,6 +16,7 @@ from stock_analysis.adapters.outbound.mcp.nse_client import (
     NseMcpResult,
     NseMcpServer,
     NseMcpToolError,
+    NseMcpToolNotFound,
 )
 from stock_analysis.app import MarketResearchError
 from stock_analysis.app.domain import (
@@ -23,7 +25,11 @@ from stock_analysis.app.domain import (
     HistoricalPriceBar,
     MarketEvidenceStatus,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
+    MovingAverageEvidence,
     SourceReference,
+    VolumeAnalysisDay,
+    VolumeAnalysisEvidence,
 )
 from stock_analysis.app.ports import (
     MarketDataPort,
@@ -39,6 +45,21 @@ _CORE_TOOL_ARGUMENTS = {
     (NseMcpServer.BHAVCOPY, "nse_lookup_symbol"): {"query": "string"},
     (NseMcpServer.CM_MARKET, "cm_get_stock_quote"): {"symbol": "string"},
 }
+_MOVING_AVERAGE_TOOL_ARGUMENTS = {
+    (NseMcpServer.BHAVCOPY, "moving_average"): {
+        "symbol": "string",
+        "days": "integer",
+    }
+}
+_VOLUME_TOOL_ARGUMENTS = {
+    (NseMcpServer.BHAVCOPY, "get_volume_analysis"): {
+        "symbol": "string",
+        "days": "integer",
+    }
+}
+_MOVING_AVERAGE_WINDOWS = (20, 50, 100, 200)
+_VOLUME_ANALYSIS_DAYS = 30
+_TECHNICAL_ACTION_COVERAGE_MONTHS = 12
 _HISTORY_TOOL_ARGUMENTS = {
     (NseMcpServer.BHAVCOPY, "get_corporate_actions"): {
         "symbol": "string",
@@ -194,6 +215,315 @@ class NseMarketResearchAdapter(
             corporate_actions_status=actions_status,
             sources=sources,
             warnings=tuple(warnings),
+        )
+
+    async def fetch_technical_evidence(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        history: MarketHistoryEvidence,
+    ) -> MarketTechnicalEvidence:
+        if exchange is not Exchange.NSE:
+            raise ValueError("NSE MCP technical lookup supports only the NSE exchange")
+
+        clean_symbol = symbol.strip().upper()
+        if not clean_symbol:
+            raise ValueError("NSE symbol must not be empty")
+        if history.symbol != clean_symbol or history.exchange is not exchange:
+            raise ValueError("Technical evidence must match the supplied market history")
+
+        (
+            actions,
+            action_status,
+            actions_from_date,
+            action_sources,
+            action_warnings,
+        ) = await self._fetch_technical_action_coverage(history)
+        warnings = [
+            "NSE moving_average returns no as-of date; its date is associated with "
+            "the latest available historical bar.",
+            "NSE technical responses do not report split/bonus adjustment treatment; "
+            "values are provider-reported and are not represented as adjusted."
+        ]
+        warnings.extend(action_warnings)
+        latest_history_date = history.bars[-1].trading_date if history.bars else None
+        moving_averages: list[MovingAverageEvidence] = []
+        sources = list(action_sources)
+
+        moving_average_schema_error: str | None = None
+        try:
+            self._validate_advertised_tools(_MOVING_AVERAGE_TOOL_ARGUMENTS)
+        except NseMarketDataError as exc:
+            moving_average_schema_error = str(exc)
+
+        for days in _MOVING_AVERAGE_WINDOWS:
+            metric_warnings: list[str] = []
+            if moving_average_schema_error is not None:
+                moving_averages.append(
+                    MovingAverageEvidence(
+                        days=days,
+                        value=None,
+                        as_of_date=latest_history_date,
+                        status=MarketEvidenceStatus.UNAVAILABLE,
+                        warnings=(moving_average_schema_error,),
+                    )
+                )
+                continue
+            try:
+                result = await self._client.call_tool(
+                    NseMcpServer.BHAVCOPY,
+                    "moving_average",
+                    {"symbol": clean_symbol, "days": days},
+                )
+                value = _decode_scalar_number(result, "moving_average")
+            except (NseMcpToolError, NseMcpToolNotFound, NseMarketDataError) as exc:
+                moving_averages.append(
+                    MovingAverageEvidence(
+                        days=days,
+                        value=None,
+                        as_of_date=latest_history_date,
+                        status=MarketEvidenceStatus.UNAVAILABLE,
+                        warnings=(f"{days}-day moving average unavailable: {exc}",),
+                    )
+                )
+                continue
+
+            status = MarketEvidenceStatus.AVAILABLE
+            if len(history.bars) < days:
+                status = MarketEvidenceStatus.PARTIAL
+                metric_warnings.append(
+                    f"Could not cross-check the {days}-day average: only "
+                    f"{len(history.bars)} historical bars are available."
+                )
+                window_start = actions_from_date
+            else:
+                window_bars = history.bars[-days:]
+                window_start = window_bars[0].trading_date
+                local_average = fmean(bar.close_price for bar in window_bars)
+                if not math.isclose(value, local_average, rel_tol=1e-6, abs_tol=0.01):
+                    status = MarketEvidenceStatus.PARTIAL
+                    metric_warnings.append(
+                        f"NSE {days}-day average does not match the corresponding "
+                        "raw-close average in fetched history."
+                    )
+            if history.history_status is not MarketEvidenceStatus.AVAILABLE:
+                status = MarketEvidenceStatus.PARTIAL
+                metric_warnings.append(
+                    f"Historical-price coverage is {history.history_status.value}; "
+                    "the raw-close cross-check may be incomplete."
+                )
+            status, action_metric_warnings = _apply_action_context(
+                status,
+                actions,
+                action_status,
+                window_start,
+                latest_history_date or history.to_date,
+                f"{days}-day moving average",
+            )
+            metric_warnings.extend(action_metric_warnings)
+            moving_averages.append(
+                MovingAverageEvidence(
+                    days=days,
+                    value=value,
+                    as_of_date=latest_history_date,
+                    status=status,
+                    warnings=tuple(metric_warnings),
+                )
+            )
+            sources.append(
+                SourceReference(
+                    source_id=f"nse-moving-average-{clean_symbol}-{days}",
+                    title=f"NSE {days}-day simple moving average for {clean_symbol}",
+                    provider="nse-mcp",
+                    retrieved_at=datetime.now(timezone.utc),
+                )
+            )
+
+        volume_warnings: list[str] = []
+        volume_schema_error: str | None = None
+        try:
+            self._validate_advertised_tools(_VOLUME_TOOL_ARGUMENTS)
+        except NseMarketDataError as exc:
+            volume_schema_error = str(exc)
+        if volume_schema_error is not None:
+            volume_evidence = _unavailable_volume_evidence(
+                _VOLUME_ANALYSIS_DAYS, volume_schema_error
+            )
+        else:
+            try:
+                result = await self._client.call_tool(
+                    NseMcpServer.BHAVCOPY,
+                    "get_volume_analysis",
+                    {"symbol": clean_symbol, "days": _VOLUME_ANALYSIS_DAYS},
+                )
+                volume_evidence = _parse_volume_analysis(
+                    result, clean_symbol, _VOLUME_ANALYSIS_DAYS
+                )
+            except (NseMcpToolError, NseMcpToolNotFound, NseMarketDataError) as exc:
+                volume_evidence = _unavailable_volume_evidence(
+                    _VOLUME_ANALYSIS_DAYS,
+                    f"Volume analysis unavailable: {exc}",
+                )
+
+        if volume_evidence.status is not MarketEvidenceStatus.UNAVAILABLE:
+            volume_warnings.extend(volume_evidence.warnings)
+            volume_status = volume_evidence.status
+            if (
+                latest_history_date is not None
+                and volume_evidence.as_of_date != latest_history_date
+            ):
+                volume_status = MarketEvidenceStatus.PARTIAL
+                volume_warnings.append(
+                    "NSE volume analysis as-of date does not match the latest "
+                    "historical bar."
+                )
+            if len(history.bars) < _VOLUME_ANALYSIS_DAYS:
+                volume_status = MarketEvidenceStatus.PARTIAL
+                volume_warnings.append(
+                    f"Could not cross-check the {_VOLUME_ANALYSIS_DAYS}-day volume "
+                    f"summary: only {len(history.bars)} historical bars are available."
+                )
+                volume_window_start = actions_from_date
+            else:
+                volume_bars = history.bars[-_VOLUME_ANALYSIS_DAYS:]
+                volume_window_start = volume_bars[0].trading_date
+                volume_warnings.extend(
+                    _cross_check_volume(volume_evidence, volume_bars)
+                )
+                if volume_warnings:
+                    volume_status = MarketEvidenceStatus.PARTIAL
+            if history.history_status is not MarketEvidenceStatus.AVAILABLE:
+                volume_status = MarketEvidenceStatus.PARTIAL
+                volume_warnings.append(
+                    f"Historical-price coverage is {history.history_status.value}; "
+                    "the raw-volume cross-check may be incomplete."
+                )
+            volume_status, action_volume_warnings = _apply_action_context(
+                volume_status,
+                actions,
+                action_status,
+                volume_window_start,
+                volume_evidence.as_of_date or history.to_date,
+                "volume analysis",
+            )
+            volume_warnings.extend(action_volume_warnings)
+            volume_evidence = VolumeAnalysisEvidence(
+                requested_days=volume_evidence.requested_days,
+                days_analysed=volume_evidence.days_analysed,
+                average_volume=volume_evidence.average_volume,
+                maximum_volume=volume_evidence.maximum_volume,
+                minimum_volume=volume_evidence.minimum_volume,
+                last_volume=volume_evidence.last_volume,
+                last_vs_average_percent=volume_evidence.last_vs_average_percent,
+                volume_spike_days=volume_evidence.volume_spike_days,
+                recent_days=volume_evidence.recent_days,
+                as_of_date=volume_evidence.as_of_date,
+                status=volume_status,
+                warnings=tuple(dict.fromkeys(volume_warnings)),
+            )
+            sources.append(
+                SourceReference(
+                    source_id=f"nse-volume-analysis-{clean_symbol}-{_VOLUME_ANALYSIS_DAYS}",
+                    title=f"NSE {_VOLUME_ANALYSIS_DAYS}-day volume analysis for {clean_symbol}",
+                    provider="nse-mcp",
+                    retrieved_at=datetime.now(timezone.utc),
+                )
+            )
+
+        return MarketTechnicalEvidence(
+            symbol=clean_symbol,
+            exchange=exchange,
+            moving_averages=tuple(moving_averages),
+            volume_analysis=volume_evidence,
+            corporate_actions_from_date=actions_from_date,
+            corporate_actions_status=action_status,
+            corporate_actions=actions,
+            sources=tuple(sources),
+            warnings=tuple(dict.fromkeys(warnings)),
+        )
+
+    async def _fetch_technical_action_coverage(
+        self,
+        history: MarketHistoryEvidence,
+    ) -> tuple[
+        tuple[CorporateActionEvent, ...],
+        MarketEvidenceStatus,
+        date,
+        tuple[SourceReference, ...],
+        tuple[str, ...],
+    ]:
+        coverage_from = _subtract_months(
+            history.to_date, _TECHNICAL_ACTION_COVERAGE_MONTHS
+        )
+        existing_sources = tuple(
+            source
+            for source in history.sources
+            if source.source_id.startswith("nse-corporate-actions-")
+        )
+        if history.from_date <= coverage_from:
+            covered_actions = tuple(
+                action
+                for action in history.corporate_actions
+                if coverage_from <= action.ex_date <= history.to_date
+            )
+            return (
+                covered_actions,
+                history.corporate_actions_status,
+                coverage_from,
+                existing_sources,
+                (),
+            )
+
+        if history.corporate_actions_status is not MarketEvidenceStatus.AVAILABLE:
+            return (
+                history.corporate_actions,
+                history.corporate_actions_status,
+                coverage_from,
+                existing_sources,
+                (
+                    "Corporate-action coverage does not span the 12-month technical "
+                    "lookback; adjustment context is incomplete.",
+                ),
+            )
+
+        extension_to = history.from_date - timedelta(days=1)
+        extension_warnings: list[str] = []
+        try:
+            (
+                extended_actions,
+                extension_status,
+                extension_source,
+            ) = await self._fetch_corporate_actions(
+                history.symbol,
+                coverage_from,
+                extension_to,
+                extension_warnings,
+            )
+        except NseMarketDataError as exc:
+            extension_warnings.append(
+                f"Extended corporate-action coverage could not be validated: {exc}"
+            )
+            extended_actions = ()
+            extension_status = MarketEvidenceStatus.UNAVAILABLE
+            extension_source = None
+
+        combined = {
+            (action.ex_date, action.action_type, action.purpose): action
+            for action in (*extended_actions, *history.corporate_actions)
+        }
+        status = (
+            MarketEvidenceStatus.AVAILABLE
+            if extension_status is MarketEvidenceStatus.AVAILABLE
+            else MarketEvidenceStatus.PARTIAL
+        )
+        sources = (*existing_sources, *((extension_source,) if extension_source else ()))
+        return (
+            tuple(sorted(combined.values(), key=lambda event: event.ex_date)),
+            status,
+            coverage_from,
+            sources,
+            tuple(extension_warnings),
         )
 
     async def _fetch_corporate_actions(
@@ -653,6 +983,295 @@ def _decode_payload(result: NseMcpResult, tool_name: str) -> Mapping[str, Any]:
             f"NSE {tool_name} JSON payload must be an object"
         )
     return payload
+
+
+def _decode_scalar_number(result: NseMcpResult, tool_name: str) -> float:
+    content = result.structured_content
+    if isinstance(content, bool):
+        raise NseMarketDataError(f"NSE {tool_name} returned a boolean instead of a number")
+    if isinstance(content, (int, float)):
+        value = float(content)
+    elif isinstance(content, str):
+        text = content
+        try:
+            value = float(text.strip())
+        except ValueError as exc:
+            raise NseMarketDataError(
+                f"NSE {tool_name} returned a non-numeric scalar"
+            ) from exc
+    elif content is None:
+        text_blocks = [
+            block["text"]
+            for block in result.content
+            if block.get("type") == "text" and isinstance(block.get("text"), str)
+        ]
+        if len(text_blocks) != 1:
+            raise NseMarketDataError(
+                f"NSE {tool_name} response must contain one numeric text value"
+            )
+        try:
+            value = float(text_blocks[0].strip())
+        except ValueError as exc:
+            raise NseMarketDataError(
+                f"NSE {tool_name} returned a non-numeric scalar"
+            ) from exc
+    else:
+        raise NseMarketDataError(
+            f"NSE {tool_name} returned an unsupported structured payload"
+        )
+    if not math.isfinite(value) or value <= 0:
+        raise NseMarketDataError(f"NSE {tool_name} value must be finite and positive")
+    return value
+
+
+def _parse_volume_analysis(
+    result: NseMcpResult,
+    requested_symbol: str,
+    requested_days: int,
+) -> VolumeAnalysisEvidence:
+    payload = _decode_payload(result, "get_volume_analysis")
+    returned_symbol = _required_string(payload, "symbol", "get_volume_analysis")
+    if returned_symbol.upper() != requested_symbol:
+        raise NseMarketDataError(
+            "NSE get_volume_analysis returned a different or missing symbol"
+        )
+
+    days_analysed = _required_int_field(
+        payload, "days_analysed", "get_volume_analysis", minimum=1
+    )
+    if days_analysed > requested_days:
+        raise NseMarketDataError(
+            "NSE get_volume_analysis analysed more days than requested"
+        )
+    average_volume = _required_finite_number(
+        payload, "avg_volume", "get_volume_analysis"
+    )
+    maximum_volume = _required_int_field(
+        payload, "max_volume", "get_volume_analysis", minimum=1
+    )
+    minimum_volume = _required_int_field(
+        payload, "min_volume", "get_volume_analysis", minimum=0
+    )
+    last_volume = _required_int_field(
+        payload, "last_volume", "get_volume_analysis", minimum=0
+    )
+    last_vs_average_percent = _required_finite_number(
+        payload, "last_vs_avg_pct", "get_volume_analysis"
+    )
+    volume_spike_days = _required_int_field(
+        payload, "volume_spike_days", "get_volume_analysis", minimum=0
+    )
+    if (
+        average_volume <= 0
+        or minimum_volume > maximum_volume
+        or not minimum_volume <= average_volume <= maximum_volume
+        or last_volume > maximum_volume
+        or volume_spike_days > days_analysed
+    ):
+        raise NseMarketDataError(
+            "NSE get_volume_analysis returned inconsistent volume summary values"
+        )
+
+    raw_recent_days = payload.get("recent_5_days")
+    if (
+        not isinstance(raw_recent_days, list)
+        or not raw_recent_days
+        or len(raw_recent_days) > 5
+    ):
+        raise NseMarketDataError(
+            "NSE get_volume_analysis response has an invalid recent_5_days list"
+        )
+    recent_days: list[VolumeAnalysisDay] = []
+    for row in raw_recent_days:
+        if not isinstance(row, Mapping):
+            raise NseMarketDataError(
+                "NSE get_volume_analysis contains a non-object recent day"
+            )
+        recent_days.append(
+            VolumeAnalysisDay(
+                trading_date=_required_date(row, "date", "get_volume_analysis"),
+                volume=_required_int_field(
+                    row, "volume", "get_volume_analysis", minimum=0
+                ),
+                vs_average_percent=_required_finite_number(
+                    row, "vs_avg_pct", "get_volume_analysis"
+                ),
+                close_price=_required_finite_number(
+                    row, "close", "get_volume_analysis"
+                ),
+                percent_change=_required_finite_number(
+                    row, "pct_change", "get_volume_analysis"
+                ),
+            )
+        )
+    if any(
+        earlier.trading_date >= later.trading_date
+        for earlier, later in zip(recent_days, recent_days[1:])
+    ):
+        raise NseMarketDataError(
+            "NSE get_volume_analysis recent dates must be unique and ascending"
+        )
+    if recent_days[-1].volume != last_volume:
+        raise NseMarketDataError(
+            "NSE get_volume_analysis last_volume does not match the latest recent day"
+        )
+    if not math.isclose(
+        last_vs_average_percent,
+        recent_days[-1].vs_average_percent,
+        rel_tol=1e-4,
+        abs_tol=0.02,
+    ):
+        raise NseMarketDataError(
+            "NSE get_volume_analysis latest volume percentages are inconsistent"
+        )
+    if any(day.close_price <= 0 for day in recent_days):
+        raise NseMarketDataError(
+            "NSE get_volume_analysis recent close prices must be positive"
+        )
+
+    warnings: tuple[str, ...] = ()
+    status = MarketEvidenceStatus.AVAILABLE
+    if days_analysed < requested_days:
+        status = MarketEvidenceStatus.PARTIAL
+        warnings = (
+            f"NSE analysed {days_analysed} of {requested_days} requested trading days.",
+        )
+    return VolumeAnalysisEvidence(
+        requested_days=requested_days,
+        days_analysed=days_analysed,
+        average_volume=average_volume,
+        maximum_volume=maximum_volume,
+        minimum_volume=minimum_volume,
+        last_volume=last_volume,
+        last_vs_average_percent=last_vs_average_percent,
+        volume_spike_days=volume_spike_days,
+        recent_days=tuple(recent_days),
+        as_of_date=recent_days[-1].trading_date,
+        status=status,
+        warnings=warnings,
+    )
+
+
+def _required_finite_number(
+    payload: Mapping[str, Any], field_name: str, tool_name: str
+) -> float:
+    value = _optional_number(payload, field_name, context=tool_name)
+    if value is None:
+        raise NseMarketDataError(
+            f"NSE {tool_name} response is missing {field_name}"
+        )
+    return value
+
+
+def _required_int_field(
+    payload: Mapping[str, Any],
+    field_name: str,
+    tool_name: str,
+    *,
+    minimum: int,
+) -> int:
+    value = payload.get(field_name)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < minimum
+    ):
+        raise NseMarketDataError(
+            f"NSE {tool_name} field {field_name} must be an integer "
+            f"greater than or equal to {minimum}"
+        )
+    return value
+
+
+def _apply_action_context(
+    status: MarketEvidenceStatus,
+    actions: tuple[CorporateActionEvent, ...],
+    action_status: MarketEvidenceStatus,
+    window_from: date,
+    window_to: date,
+    indicator_name: str,
+) -> tuple[MarketEvidenceStatus, tuple[str, ...]]:
+    warnings: list[str] = []
+    if action_status is not MarketEvidenceStatus.AVAILABLE:
+        status = MarketEvidenceStatus.PARTIAL
+        warnings.append(
+            f"Corporate-action coverage is {action_status.value}; split/bonus "
+            f"effects on the {indicator_name} cannot be checked."
+        )
+    structural_events = tuple(
+        event
+        for event in actions
+        if window_from <= event.ex_date <= window_to
+        and any(
+            token in f"{event.action_type} {event.purpose}".upper()
+            for token in ("SPLIT", "BONUS")
+        )
+    )
+    if structural_events:
+        status = MarketEvidenceStatus.PARTIAL
+        dates = ", ".join(event.ex_date.isoformat() for event in structural_events)
+        warnings.append(
+            f"Split/bonus event(s) on {dates} overlap the {indicator_name}; "
+            "NSE adjustment treatment is unverified."
+        )
+    return status, tuple(warnings)
+
+
+def _cross_check_volume(
+    evidence: VolumeAnalysisEvidence,
+    bars: tuple[HistoricalPriceBar, ...],
+) -> tuple[str, ...]:
+    if evidence.days_analysed != evidence.requested_days:
+        return ()
+    warnings: list[str] = []
+    average_volume = fmean(bar.volume for bar in bars)
+    expected_spikes = sum(bar.volume > 2 * average_volume for bar in bars)
+    if evidence.average_volume is None or not math.isclose(
+        evidence.average_volume, average_volume, rel_tol=1e-6, abs_tol=0.5
+    ):
+        warnings.append(
+            "NSE average volume does not match the corresponding raw OHLCV window."
+        )
+    if (
+        evidence.maximum_volume != max(bar.volume for bar in bars)
+        or evidence.minimum_volume != min(bar.volume for bar in bars)
+        or evidence.last_volume != bars[-1].volume
+        or evidence.volume_spike_days != expected_spikes
+    ):
+        warnings.append(
+            "NSE volume summary does not match the corresponding raw OHLCV window."
+        )
+
+    expected_recent = bars[-len(evidence.recent_days) :]
+    if len(expected_recent) != len(evidence.recent_days) or any(
+        raw.trading_date != reported.trading_date
+        or raw.volume != reported.volume
+        or not math.isclose(raw.close_price, reported.close_price, abs_tol=0.01)
+        for raw, reported in zip(expected_recent, evidence.recent_days)
+    ):
+        warnings.append(
+            "NSE recent volume observations do not match the corresponding raw OHLCV data."
+        )
+    return tuple(warnings)
+
+
+def _unavailable_volume_evidence(
+    requested_days: int, warning: str
+) -> VolumeAnalysisEvidence:
+    return VolumeAnalysisEvidence(
+        requested_days=requested_days,
+        days_analysed=None,
+        average_volume=None,
+        maximum_volume=None,
+        minimum_volume=None,
+        last_volume=None,
+        last_vs_average_percent=None,
+        volume_spike_days=None,
+        recent_days=(),
+        as_of_date=None,
+        status=MarketEvidenceStatus.UNAVAILABLE,
+        warnings=(warning,),
+    )
 
 
 def _required_string(

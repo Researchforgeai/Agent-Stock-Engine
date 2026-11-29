@@ -12,6 +12,7 @@ from stock_analysis.app.domain import (
     Exchange,
     FinancialPeriod,
     MarketHistoryEvidence,
+    MarketTechnicalEvidence,
     SourceReference,
 )
 
@@ -88,7 +89,7 @@ class SymbolLookupPort(Protocol):
 
 @runtime_checkable
 class MarketResearchDataPort(Protocol):
-    """Port for retrieving historical prices and corporate-action evidence."""
+    """Port for retrieving historical prices and NSE technical evidence."""
 
     async def fetch_market_history(
         self,
@@ -98,6 +99,14 @@ class MarketResearchDataPort(Protocol):
         months: int,
         end_date: date,
     ) -> MarketHistoryEvidence: ...
+
+    async def fetch_technical_evidence(
+        self,
+        symbol: str,
+        exchange: Exchange,
+        *,
+        history: MarketHistoryEvidence,
+    ) -> MarketTechnicalEvidence: ...
 
 
 @runtime_checkable

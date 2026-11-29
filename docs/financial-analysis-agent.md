@@ -92,6 +92,10 @@ Corporate-action events must be used to flag split, bonus, and dividend effects.
 `get_stock_history` and `get_52_week_high_low` return unadjusted NSE prices.
 `get_stock_vs_index` already applies supported split and bonus adjustments; do not
 adjust its output again.
+The `moving_average` and `get_volume_analysis` responses do not report their
+split/bonus adjustment treatment. Keep those values provider-reported, cross-check
+against available raw OHLCV, and qualify results when action coverage is incomplete
+or a structural action overlaps the indicator window.
 
 ### Capability and Source Matrix
 
@@ -769,17 +773,20 @@ Completed in this slice:
 - Fetch corporate actions before history; paginate in bounded three-month chunks.
 - Preserve valid quote and financial evidence when history is unavailable, and
   distinguish an empty action list from failed or incomplete coverage.
+- Normalize NSE 20/50/100/200-day simple moving averages and 30-day volume analysis.
+- Extend action coverage to the 12-month technical lookback, cross-check indicators
+  against available raw OHLCV, and expose partial/unavailable results with caveats.
+- Report technical evidence in the CLI without passing raw market payloads to agents.
 
 Remaining implementation sequence:
 
-1. Add moving-average and volume analysis from verified historical evidence.
-2. Add stock-versus-NIFTY comparison, preserving its documented built-in split/bonus
+1. Add stock-versus-NIFTY comparison, preserving its documented built-in split/bonus
    adjustments and not adjusting its output a second time.
-3. Extend the analysis workflow to consume compact, source-labelled market evidence;
+2. Extend the analysis workflow to consume compact, source-labelled market evidence;
    keep raw MCP payloads outside the agent.
-4. Run mocked adapter/use-case tests, opt-in NSE/Yahoo integration tests, and the Azure
+3. Run mocked adapter/use-case tests, opt-in NSE/Yahoo integration tests, and the Azure
    Foundry smoke test.
-5. Add regression fixtures for source failures, incomplete history, corporate-action
+4. Add regression fixtures for source failures, incomplete history, corporate-action
    events, freshness, and provenance.
 
 ### 12. Tests and Evaluation
@@ -795,7 +802,9 @@ Required tests:
 - Corporate action before historical analysis
 - Bonus/split price discontinuity
 - History pagination termination, repeated cursor, and maximum pages
-- 20/50/200-day moving-average parsing
+- 20/50/100/200-day moving-average parsing and raw-OHLCV cross-checks
+- Volume summary/recent-day parsing and incomplete-window handling
+- Extended corporate-action coverage and split/bonus indicator warnings
 - NIFTY 50 beta/correlation behavior
 - Optional context failure with partial success
 - MCP timeout and malformed response

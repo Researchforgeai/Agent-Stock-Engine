@@ -14,7 +14,11 @@ from stock_analysis.app import (
     AmbiguousSymbolError,
     SymbolNotFoundError,
 )
-from stock_analysis.app.domain import Exchange, MarketHistoryEvidence
+from stock_analysis.app.domain import (
+    Exchange,
+    MarketHistoryEvidence,
+    MarketTechnicalEvidence,
+)
 from stock_analysis.adapters.outbound.data import YahooMarketDataAdapter
 from stock_analysis.adapters.outbound.mcp import NseMcpClient, NseMarketResearchAdapter
 from stock_analysis.bootstrap import build_analyze_stock_use_case
@@ -51,6 +55,55 @@ def _format_market_history(evidence: MarketHistoryEvidence) -> list[str]:
             f"  - {action.ex_date} {action.action_type}: {action.purpose}"
         )
     lines.extend(f"History Warning     : {warning}" for warning in evidence.warnings)
+    return lines
+
+
+def _format_market_technical(evidence: MarketTechnicalEvidence) -> list[str]:
+    lines = [
+        "",
+        "--- NSE Technical Evidence ---",
+        f"Technical Source    : "
+        + (
+            ", ".join(sorted({source.provider for source in evidence.sources}))
+            if evidence.sources
+            else "unavailable"
+        ),
+        f"Corporate Action Coverage : {evidence.corporate_actions_status.value} "
+        f"(requested from {evidence.corporate_actions_from_date})",
+        "Moving Averages    :",
+    ]
+    for metric in evidence.moving_averages:
+        value = _fmt_num(metric.value, " INR")
+        as_of = metric.as_of_date.isoformat() if metric.as_of_date else "unknown"
+        lines.append(
+            f"  {metric.days:>3}-day SMA        : {value} "
+            f"({metric.status.value}, as of {as_of})"
+        )
+        lines.extend(f"    Warning          : {warning}" for warning in metric.warnings)
+
+    volume = evidence.volume_analysis
+    lines.extend(
+        [
+            f"Volume Analysis     : {volume.status.value} "
+            f"({volume.days_analysed or 'N/A'}/{volume.requested_days} days)",
+            f"  Average Volume    : {_fmt_num(volume.average_volume)}",
+            f"  Maximum / Minimum : {_fmt_num(volume.maximum_volume)} / "
+            f"{_fmt_num(volume.minimum_volume)}",
+            f"  Latest Volume     : {_fmt_num(volume.last_volume)} "
+            f"({_fmt_num(volume.last_vs_average_percent, '%')} vs average)",
+            f"  Volume Spike Days : {_fmt_num(volume.volume_spike_days)}",
+        ]
+    )
+    if volume.as_of_date is not None:
+        lines.append(f"  Volume As Of      : {volume.as_of_date}")
+    for day in volume.recent_days:
+        lines.append(
+            f"    {day.trading_date} volume={day.volume}, "
+            f"vs_avg={day.vs_average_percent}%, close={day.close_price}, "
+            f"change={day.percent_change}%"
+        )
+    lines.extend(f"  Volume Warning    : {warning}" for warning in volume.warnings)
+    lines.extend(f"Technical Warning   : {warning}" for warning in evidence.warnings)
     return lines
 
 
@@ -95,6 +148,18 @@ def format_analysis_report(response: AnalyzeStockResponse) -> str:
                 "--- NSE Historical Evidence ---",
                 "History Status      : unavailable",
                 f"History Error       : {response.market_history_error}",
+            ]
+        )
+
+    if response.market_technical_evidence is not None:
+        lines.extend(_format_market_technical(response.market_technical_evidence))
+    elif response.market_technical_error is not None:
+        lines.extend(
+            [
+                "",
+                "--- NSE Technical Evidence ---",
+                "Technical Status    : unavailable",
+                f"Technical Error     : {response.market_technical_error}",
             ]
         )
 

@@ -9,6 +9,10 @@ from stock_analysis.adapters.outbound.mcp.nse_client import (
     NseMcpToolNotFound,
 )
 from stock_analysis.adapters.outbound.mcp.nse_settings import NseMcpSettings
+from stock_analysis.adapters.outbound.mcp.nse_research import (
+    NseMarketDataError,
+    NseMarketResearchAdapter,
+)
 
 __all__ = [
     "NseMcpClient",
@@ -18,4 +22,6 @@ __all__ = [
     "NseMcpTool",
     "NseMcpToolError",
     "NseMcpToolNotFound",
+    "NseMarketDataError",
+    "NseMarketResearchAdapter",
 ]

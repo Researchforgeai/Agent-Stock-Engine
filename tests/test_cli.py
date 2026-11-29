@@ -6,7 +6,11 @@ from datetime import datetime, timezone
 from stock_analysis.adapters.inbound.cli import run_cli_async
 from stock_analysis.agents import FundamentalOutput
 from stock_analysis.app.domain import Exchange, FinancialPeriod, SourceReference
-from stock_analysis.app.ports import FinancialStatementsBatch, MarketQuoteSnapshot
+from stock_analysis.app.ports import (
+    FinancialStatementsBatch,
+    MarketQuoteSnapshot,
+    SymbolMatch,
+)
 from stock_analysis.bootstrap import build_analyze_stock_use_case
 
 
@@ -67,6 +71,11 @@ class FakeMarketData:
         )
 
 
+class FakeSymbolLookup:
+    async def lookup_symbols(self, query: str) -> tuple[SymbolMatch, ...]:
+        return (SymbolMatch(symbol=query.strip().upper()),)
+
+
 class BootstrapAndCliTests(unittest.IsolatedAsyncioTestCase):
     async def test_bootstrap_and_cli_render_end_to_end_report(self):
         fake_llm = FakeChatModel(
@@ -82,6 +91,7 @@ class BootstrapAndCliTests(unittest.IsolatedAsyncioTestCase):
             chat_model=fake_llm,
             financial_data=FakeFinancialData(),
             market_data=FakeMarketData(),
+            symbol_lookup=FakeSymbolLookup(),
         )
 
         buffer = io.StringIO()
@@ -95,6 +105,8 @@ class BootstrapAndCliTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(exit_code, 0)
         self.assertIn("=== INFY (NSE) — 3Y Research ===", output)
         self.assertIn("Release Gate: PUBLISH", output)
+        self.assertIn("Quote Source: unknown", output)
+        self.assertIn("Quote As Of : unavailable", output)
         self.assertIn("Revenue Growth YoY : 12.0%", output)
         self.assertIn("12% YoY revenue growth with 20% operating margin.", output)
 

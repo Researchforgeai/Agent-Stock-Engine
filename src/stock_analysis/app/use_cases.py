@@ -6,10 +6,12 @@ import asyncio
 from dataclasses import dataclass
 
 from stock_analysis.app.commands import AnalyzeStockCommand
+from stock_analysis.app.errors import AmbiguousSymbolError, SymbolNotFoundError
 from stock_analysis.app.domain import (
     AgentResult,
     AgentStatus,
     EvidenceSnapshot,
+    Exchange,
     PublicationStatus,
     build_evidence_snapshot,
 )
@@ -18,6 +20,8 @@ from stock_analysis.app.ports import (
     MarketDataPort,
     MarketQuoteSnapshot,
     ResearchWorkflowPort,
+    SymbolLookupPort,
+    SymbolMatch,
 )
 
 
@@ -77,6 +81,23 @@ def _evaluate_publication_status(
     return PublicationStatus.PUBLISH, ("All required evidence and citations verified.",)
 
 
+def _resolve_symbol(query: str, matches: tuple[SymbolMatch, ...]) -> str:
+    """Prefer one exact ticker match; otherwise accept one unambiguous candidate."""
+    normalized_query = query.strip().upper()
+    exact_matches = tuple(
+        match for match in matches if match.symbol.strip().upper() == normalized_query
+    )
+    if len(exact_matches) == 1:
+        return exact_matches[0].symbol.strip().upper()
+    if len(exact_matches) > 1:
+        raise AmbiguousSymbolError(query, exact_matches)
+    if len(matches) == 1:
+        return matches[0].symbol.strip().upper()
+    if not matches:
+        raise SymbolNotFoundError(query)
+    raise AmbiguousSymbolError(query, matches)
+
+
 class AnalyzeStockUseCase:
     """Executes the end-to-end single-stock research flow."""
 
@@ -86,15 +107,24 @@ class AnalyzeStockUseCase:
         financial_data: FinancialDataPort,
         market_data: MarketDataPort,
         research_workflow: ResearchWorkflowPort,
+        symbol_lookup: SymbolLookupPort | None = None,
     ) -> None:
         self._financial_data = financial_data
         self._market_data = market_data
         self._research_workflow = research_workflow
+        self._symbol_lookup = symbol_lookup
 
     async def execute(self, command: AnalyzeStockCommand) -> AnalyzeStockResponse:
+        symbol = command.symbol
+        if command.exchange is Exchange.NSE:
+            if self._symbol_lookup is None:
+                raise RuntimeError("NSE analysis requires a symbol lookup provider")
+            matches = await self._symbol_lookup.lookup_symbols(command.symbol)
+            symbol = _resolve_symbol(command.symbol, matches)
+
         financial_batch, market_quote = await asyncio.gather(
-            self._financial_data.fetch_financials(command.symbol, command.exchange),
-            self._market_data.fetch_market_snapshot(command.symbol, command.exchange),
+            self._financial_data.fetch_financials(symbol, command.exchange),
+            self._market_data.fetch_market_snapshot(symbol, command.exchange),
         )
 
         price_note = (
@@ -104,7 +134,7 @@ class AnalyzeStockUseCase:
         )
 
         snapshot = build_evidence_snapshot(
-            symbol=command.symbol,
+            symbol=symbol,
             exchange=command.exchange,
             horizon_years=command.horizon_years,
             periods=financial_batch.periods,

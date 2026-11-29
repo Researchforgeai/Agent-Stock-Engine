@@ -5,13 +5,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections.abc import Sequence
+import sys
 
 from stock_analysis.app import (
     AnalyzeStockCommand,
     AnalyzeStockResponse,
     AnalyzeStockUseCase,
+    AmbiguousSymbolError,
+    SymbolNotFoundError,
 )
 from stock_analysis.app.domain import Exchange
+from stock_analysis.adapters.outbound.data import YahooMarketDataAdapter
+from stock_analysis.adapters.outbound.mcp import NseMcpClient, NseMarketResearchAdapter
 from stock_analysis.bootstrap import build_analyze_stock_use_case
 
 
@@ -29,6 +34,12 @@ def format_analysis_report(response: AnalyzeStockResponse) -> str:
         f"=== {snap.symbol} ({snap.exchange.value}) — {snap.horizon_years}Y Research ===",
         f"Snapshot ID : {snap.snapshot_id}",
         f"Latest Price: {_fmt_num(quote.last_price, f' {quote.currency}')}",
+        f"Quote Source: {quote.sources[0].provider if quote.sources else 'unknown'}",
+        (
+            f"Quote As Of : {quote.latest_timestamp.isoformat()}"
+            if quote.latest_timestamp is not None
+            else "Quote As Of : unavailable"
+        ),
         f"Release Gate: {response.publication_status.value.upper()}",
         "Gate Reasons:",
         *(f"  - {reason}" for reason in response.publication_reasons),
@@ -67,9 +78,13 @@ def format_analysis_report(response: AnalyzeStockResponse) -> str:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="stock-analysis",
-        description="Run fundamental equity research for an Indian listed stock.",
+        description="Run evidence-backed research for an Indian listed stock.",
     )
-    parser.add_argument("--symbol", required=True, help="Ticker symbol (e.g. INFY, TCS)")
+    parser.add_argument(
+        "--symbol",
+        required=True,
+        help="NSE ticker symbol or partial ticker query (e.g. INFY, TCS)",
+    )
     parser.add_argument(
         "--exchange",
         default=Exchange.NSE.value,
@@ -96,8 +111,26 @@ async def run_cli_async(
         exchange=Exchange(args.exchange),
         horizon_years=args.horizon,
     )
-    runner = use_case or build_analyze_stock_use_case()
-    response = await runner.execute(command)
+    try:
+        if use_case is not None:
+            response = await use_case.execute(command)
+        elif command.exchange is Exchange.NSE:
+            async with NseMcpClient() as nse_client:
+                nse_research = NseMarketResearchAdapter(nse_client)
+                runner = build_analyze_stock_use_case(
+                    market_data=nse_research,
+                    symbol_lookup=nse_research,
+                )
+                response = await runner.execute(command)
+        else:
+            runner = build_analyze_stock_use_case(
+                market_data=YahooMarketDataAdapter(),
+            )
+            response = await runner.execute(command)
+    except (SymbolNotFoundError, AmbiguousSymbolError) as exc:
+        print(f"Symbol resolution failed: {exc}", file=sys.stderr)
+        return 2
+
     print(format_analysis_report(response))
     return 0
 

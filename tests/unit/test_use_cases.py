@@ -16,6 +16,7 @@ from stock_analysis.app.domain import (
     SourceReference,
 )
 from stock_analysis.app.ports import FinancialStatementsBatch, MarketQuoteSnapshot
+from stock_analysis.app.ports import SymbolMatch
 
 
 class StubFinancialData:
@@ -54,6 +55,18 @@ class StubMarketData:
             currency="INR",
             sources=(source,),
         )
+
+
+class StubSymbolLookup:
+    def __init__(self, matches: tuple[SymbolMatch, ...] | None = None) -> None:
+        self._matches = matches
+        self.queries: list[str] = []
+
+    async def lookup_symbols(self, query: str) -> tuple[SymbolMatch, ...]:
+        self.queries.append(query)
+        if self._matches is not None:
+            return self._matches
+        return (SymbolMatch(symbol=query.strip().upper()),)
 
 
 class StubWorkflow:
@@ -99,6 +112,7 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
             financial_data=StubFinancialData(self._complete_periods()),
             market_data=StubMarketData(last_price=1820.0),
             research_workflow=workflow,
+            symbol_lookup=StubSymbolLookup(),
         )
 
         response = await use_case.execute(AnalyzeStockCommand(symbol=" infy "))
@@ -117,6 +131,7 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
             financial_data=StubFinancialData(self._complete_periods()),
             market_data=StubMarketData(last_price=None),
             research_workflow=workflow,
+            symbol_lookup=StubSymbolLookup(),
         )
 
         response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
@@ -132,6 +147,7 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
             financial_data=StubFinancialData(periods=()),
             market_data=StubMarketData(last_price=1820.0),
             research_workflow=workflow,
+            symbol_lookup=StubSymbolLookup(),
         )
 
         response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
@@ -140,6 +156,64 @@ class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             any("No financial periods" in reason for reason in response.publication_reasons)
         )
+
+    async def test_prefers_exact_symbol_match_over_partial_candidates(self):
+        workflow = StubWorkflow(status=AgentStatus.COMPLETE)
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=workflow,
+            symbol_lookup=StubSymbolLookup(
+                (
+                    SymbolMatch(symbol="TCS"),
+                    SymbolMatch(symbol="WSTCSTPAPR"),
+                )
+            ),
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol="TCS"))
+
+        self.assertEqual(response.snapshot.symbol, "TCS")
+
+    async def test_raises_for_ambiguous_symbol_query(self):
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=StubSymbolLookup(
+                (SymbolMatch(symbol="TATASTEEL"), SymbolMatch(symbol="TATAMOTORS"))
+            ),
+        )
+
+        with self.assertRaisesRegex(LookupError, "multiple NSE symbols"):
+            await use_case.execute(AnalyzeStockCommand(symbol="TATA"))
+
+    async def test_raises_when_symbol_is_not_found(self):
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=StubSymbolLookup(()),
+        )
+
+        with self.assertRaisesRegex(LookupError, "No NSE symbol matched"):
+            await use_case.execute(AnalyzeStockCommand(symbol="NO-SUCH-SYMBOL"))
+
+    async def test_bse_request_does_not_use_nse_symbol_lookup(self):
+        lookup = StubSymbolLookup(())
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=StubWorkflow(status=AgentStatus.COMPLETE),
+            symbol_lookup=lookup,
+        )
+
+        response = await use_case.execute(
+            AnalyzeStockCommand(symbol="INFY", exchange=Exchange.BSE)
+        )
+
+        self.assertEqual(response.snapshot.exchange, Exchange.BSE)
+        self.assertEqual(lookup.queries, [])
 
 
 if __name__ == "__main__":

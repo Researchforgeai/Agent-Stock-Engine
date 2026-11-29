@@ -16,6 +16,8 @@ from stock_analysis.app.ports import (
     MarketDataPort,
     MarketQuoteSnapshot,
     ResearchWorkflowPort,
+    SymbolLookupPort,
+    SymbolMatch,
 )
 
 
@@ -48,6 +50,11 @@ class FakeMarketAdapter:
         )
 
 
+class FakeSymbolLookup:
+    async def lookup_symbols(self, query: str) -> tuple[SymbolMatch, ...]:
+        return (SymbolMatch(symbol=query.strip().upper()),)
+
+
 class FakeWorkflowRunner:
     async def run(self, snapshot: EvidenceSnapshot) -> tuple[AgentResult, ...]:
         return (
@@ -67,6 +74,7 @@ class OutboundPortsContractTests(unittest.TestCase):
     def test_structural_typing_matches_ports_without_inheritance(self):
         self.assertIsInstance(FakeFinancialAdapter(), FinancialDataPort)
         self.assertIsInstance(FakeMarketAdapter(), MarketDataPort)
+        self.assertIsInstance(FakeSymbolLookup(), SymbolLookupPort)
         self.assertIsInstance(FakeWorkflowRunner(), ResearchWorkflowPort)
 
 

@@ -1,0 +1,146 @@
+import unittest
+from datetime import datetime, timezone
+
+from stock_analysis.app import (
+    AnalyzeStockCommand,
+    AnalyzeStockUseCase,
+)
+from stock_analysis.app.domain import (
+    AgentResult,
+    AgentRole,
+    AgentStatus,
+    EvidenceSnapshot,
+    Exchange,
+    FinancialPeriod,
+    PublicationStatus,
+    SourceReference,
+)
+from stock_analysis.app.ports import FinancialStatementsBatch, MarketQuoteSnapshot
+
+
+class StubFinancialData:
+    def __init__(self, periods: tuple[FinancialPeriod, ...]) -> None:
+        self._periods = periods
+
+    async def fetch_financials(
+        self, symbol: str, exchange: Exchange
+    ) -> FinancialStatementsBatch:
+        source = SourceReference(
+            source_id=f"stub-fin-{symbol}",
+            title=f"{symbol} Financials",
+            provider="stub",
+            retrieved_at=datetime.now(timezone.utc),
+        )
+        return FinancialStatementsBatch(periods=self._periods, sources=(source,))
+
+
+class StubMarketData:
+    def __init__(self, last_price: float | None) -> None:
+        self._last_price = last_price
+
+    async def fetch_market_snapshot(
+        self, symbol: str, exchange: Exchange
+    ) -> MarketQuoteSnapshot:
+        source = SourceReference(
+            source_id=f"stub-mkt-{symbol}",
+            title=f"{symbol} Quote",
+            provider="stub",
+            retrieved_at=datetime.now(timezone.utc),
+        )
+        return MarketQuoteSnapshot(
+            symbol=symbol,
+            exchange=exchange,
+            last_price=self._last_price,
+            currency="INR",
+            sources=(source,),
+        )
+
+
+class StubWorkflow:
+    def __init__(self, status: AgentStatus, missing_evidence: tuple[str, ...] = ()) -> None:
+        self._status = status
+        self._missing_evidence = missing_evidence
+        self.received_snapshot: EvidenceSnapshot | None = None
+
+    async def run(self, snapshot: EvidenceSnapshot) -> tuple[AgentResult, ...]:
+        self.received_snapshot = snapshot
+        return (
+            AgentResult(
+                role=AgentRole.FUNDAMENTAL,
+                status=self._status,
+                evidence_snapshot_id=snapshot.snapshot_id,
+                findings=("Healthy cash generation.",) if snapshot.periods else (),
+                source_references=(f"stub-fin-{snapshot.symbol}",) if snapshot.periods else (),
+                assumptions=("Steady margins.",) if snapshot.periods else (),
+                missing_evidence=self._missing_evidence,
+            ),
+        )
+
+
+class AnalyzeStockUseCaseTests(unittest.IsolatedAsyncioTestCase):
+    def _complete_periods(self) -> tuple[FinancialPeriod, ...]:
+        return (
+            FinancialPeriod(fiscal_year=2024, revenue=1000.0),
+            FinancialPeriod(
+                fiscal_year=2025,
+                revenue=1150.0,
+                operating_profit=230.0,
+                net_income=175.0,
+                operating_cash_flow=210.0,
+                capex=25.0,
+                total_debt=40.0,
+                total_equity=1000.0,
+            ),
+        )
+
+    async def test_publishes_when_metrics_price_and_agent_are_complete(self):
+        workflow = StubWorkflow(status=AgentStatus.COMPLETE)
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=workflow,
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol=" infy "))
+
+        self.assertEqual(response.snapshot.symbol, "INFY")
+        self.assertEqual(response.snapshot.metrics.revenue_growth_yoy_pct, 15.0)
+        self.assertEqual(response.publication_status, PublicationStatus.PUBLISH)
+        self.assertIs(workflow.received_snapshot, response.snapshot)
+
+    async def test_qualifies_when_price_or_evidence_is_incomplete(self):
+        workflow = StubWorkflow(
+            status=AgentStatus.PARTIAL,
+            missing_evidence=("Segment revenue split",),
+        )
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(self._complete_periods()),
+            market_data=StubMarketData(last_price=None),
+            research_workflow=workflow,
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
+
+        self.assertEqual(response.publication_status, PublicationStatus.QUALIFIED)
+        self.assertTrue(
+            any("market price" in reason.lower() for reason in response.publication_reasons)
+        )
+
+    async def test_abstains_when_no_financial_periods_exist(self):
+        workflow = StubWorkflow(status=AgentStatus.ABSTAIN)
+        use_case = AnalyzeStockUseCase(
+            financial_data=StubFinancialData(periods=()),
+            market_data=StubMarketData(last_price=1820.0),
+            research_workflow=workflow,
+        )
+
+        response = await use_case.execute(AnalyzeStockCommand(symbol="INFY"))
+
+        self.assertEqual(response.publication_status, PublicationStatus.ABSTAIN)
+        self.assertTrue(
+            any("No financial periods" in reason for reason in response.publication_reasons)
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

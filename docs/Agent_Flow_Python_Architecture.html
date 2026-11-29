@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Stock Research: Agent Flow and Python Architecture</title>
+  <style>
+    @page { size: A4; margin: 18mm; }
+    body { font-family: Calibri, Helvetica, sans-serif; font-size: 11pt; line-height: 1.3; color: #202824; margin: 30px auto; max-width: 850px; padding: 0 20px; }
+    h1 { font-size: 22pt; color: #185849; margin-bottom: 6px; }
+    h2 { font-size: 15pt; color: #185849; margin-top: 24px; }
+    h3 { font-size: 12pt; margin-bottom: 6px; }
+    p { margin: 8px 0; }
+    table { border-collapse: collapse; width: 100%; table-layout: fixed; margin: 12px 0; }
+    th, td { border: 1px solid #bdc9c2; padding: 7px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    th { background: #edf3ef; }
+    tr { break-inside: avoid; }
+    pre { font-family: Courier New, monospace; font-size: 9pt; line-height: 1.25; background: #f3f5f4; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .note { color: #48564e; font-size: 10pt; }
+    a { color: #185849; }
+    @media print { body { margin: 0; padding: 0; max-width: none; } h2, h3 { break-after: avoid; } pre { break-inside: avoid; } }
+  </style>
+</head>
+<body>
+  <h1>Stock Research: Agent Flow</h1>
+  <p><strong>A short guide to subagents, data calls, and your Python architecture</strong></p>
+  <p class="note">Proposed implementation using your existing README structure. The application folder is currently a scaffold; the files below are responsibilities to implement, not working integrations.</p>
+
+  <h2>1. What Happens When a User Asks?</h2>
+  <p><strong>Example:</strong> "Analyze Infosys on NSE for the next three years." Confirm the security and horizon, then run this flow:</p>
+  <pre>User / FastAPI / Typer
+          |
+          v
+AnalyzeStockUseCase
+          |
+          v
+Resolve security + fetch shared evidence
+          |
+          v
+Validate data + calculate metrics [Python]
+          |
+          +--------------+--------------+
+          v              v              v
+    Fundamental      Governance       Sector
+          |              |              |
+          +--------------+--------------+
+                         |
+                         v
+               Valuation + scenarios
+                  [Python arithmetic]
+                         |
+                         v
+               Synthesizer: draft report
+                         |
+                         v
+                  Risk / Bear review
+                         |
+                         v
+              One revision, if needed
+                         |
+                         v
+          Evidence review + numeric checks
+                         |
+                         v
+           Python publication gate + save
+                         |
+                         v
+            Report / qualified / abstain</pre>
+  <p><strong>Only the first three agents run in parallel.</strong> Valuation needs their findings; Risk needs a draft. If revision changes assumptions, rerun the affected specialist and calculations before final review.</p>
+
+  <h2>2. Required Subagents: When and Why</h2>
+  <p>Use <strong>seven logical roles</strong>, not seven separate servers. Each receives the same evidence snapshot and returns structured findings with source references.</p>
+  <table>
+    <thead><tr><th>Subagent</th><th>Called When</th><th>Produces</th></tr></thead>
+    <tbody>
+      <tr><td><strong>1. Fundamental</strong></td><td>Validated accounts and metrics are ready.</td><td>Business quality, growth, cash-flow interpretation, operating assumptions.</td></tr>
+      <tr><td><strong>2. Governance</strong></td><td>Alongside Fundamental, using filings and audit evidence.</td><td>Earnings-quality concerns, audit issues, disclosure gaps.</td></tr>
+      <tr><td><strong>3. Sector / Catalysts</strong></td><td>Alongside Fundamental, using peer and industry evidence.</td><td>Industry context, catalysts, peer comparisons.</td></tr>
+      <tr><td><strong>4. Valuation</strong></td><td>After the first three agents.</td><td>Method and assumptions for bull/base/bear scenarios; Python computes values.</td></tr>
+      <tr><td><strong>5. Synthesizer</strong></td><td>After valuation; again for a bounded revision if needed.</td><td>One report combining the thesis, scenarios, risks, and limitations.</td></tr>
+      <tr><td><strong>6. Risk / Bear</strong></td><td>After the draft is assembled.</td><td>Downside challenges, weak assumptions, thesis invalidation conditions.</td></tr>
+      <tr><td><strong>7. Evidence Reviewer</strong></td><td>After revision, before publication.</td><td>Unsupported claims and evidence blockers. Python makes the release decision.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Not agents:</strong> fetching, screening, technical indicators, ratio calculations, ranking, scheduling, and storage. Keep these as ordinary Python services. No extra manager agent is required.</p>
+
+  <h2>3. What Data Is Called, and When?</h2>
+  <pre>Use case / targeted missing-data request
+                    |
+                    v
+           Data gateway [cache + limits]
+                    |
+            Python outbound ports
+                    |
+             Concrete data adapters
+                    |
+      MCP client or direct API / document import
+                    |
+                    v
+      Normalized shared evidence snapshot
+                    |
+                    v
+               All subagents</pre>
+  <table>
+    <thead><tr><th>Call / Timing</th><th>Candidate Tools</th><th>Consumers</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Accounts:</strong> before analysis; reuse fresh cache.</td><td>Yahoo MCP: get_financial_statement. Reconcile against issuer reports; import PDFs separately.</td><td>Fundamental, Governance, Valuation.</td></tr>
+      <tr><td><strong>Prices / history:</strong> before metric calculation.</td><td>Yahoo MCP: get_stock_info, get_historical_stock_prices, get_stock_actions.</td><td>Valuation, Risk, Python technical calculations.</td></tr>
+      <tr><td><strong>Disclosures:</strong> before analysis; refresh for new filings.</td><td>NSE MCP: get_nse_announcements, get_insider_trading, get_corporate_actions.</td><td>Governance, Sector, Risk.</td></tr>
+      <tr><td><strong>Sector / documents:</strong> initial collection or a specific evidence gap.</td><td>Tavily search/extract to find sources; Fetch's fetch tool for accessible known URLs.</td><td>Fundamental, Governance, Sector; targeted Risk checks.</td></tr>
+      <tr><td><strong>Stored evidence:</strong> drafting and final review.</td><td>Internal evidence store; no additional external MCP by default.</td><td>Synthesizer and Evidence Reviewer.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Free options:</strong> <a href="https://github.com/manitgupta/NSE-MCP">NSE MCP</a>, <a href="https://github.com/Alex2Yang97/yahoo-finance-mcp">Yahoo MCP</a>, and <a href="https://github.com/modelcontextprotocol/servers/tree/main/src/fetch">Fetch MCP</a> have free server code. <a href="https://github.com/Tavily-ai/tavily-mcp">Tavily MCP</a> has a <a href="https://docs.tavily.com/documentation/api-credits">published 1,000-credit monthly free tier</a>; credits are not unlimited searches.</p>
+  <p class="note">These are documented candidates, not live-tested integrations. NSE/Yahoo connectors are community projects; the NSE connector's quote tool also uses Yahoo. Yahoo data has personal-use restrictions. Free code does not grant data redistribution rights. Full audit notes, pledging history, transcripts, and PDF accounts may need permitted direct sources or uploads. Model and hosting costs remain.</p>
+
+  <h2>4. Fit Into Your Python Architecture</h2>
+  <p><strong>Keep ports and adapters.</strong> Add a ResearchWorkflowPort so use cases depend on a contract, not an agent framework. Paths below are relative to <strong>src/stock_analysis/</strong> and follow your README.</p>
+  <table>
+    <thead><tr><th>File / Folder</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr><td>adapters/inbound/api.py<br>cli.py / scheduler.py</td><td>Convert requests or scheduled triggers into commands; invoke the use case.</td></tr>
+      <tr><td>app/commands.py</td><td>AnalyzeStockCommand and DiscoverStocksCommand: security, horizon, scope.</td></tr>
+      <tr><td>app/use_cases.py</td><td>Resolve identity, collect evidence through ports, calculate metrics, invoke ResearchWorkflowPort, enforce publication rules, save and notify.</td></tr>
+      <tr><td>app/ports/outbound.py</td><td>Keep FinancialDataPort, MarketDataPort, TranscriptPort, ScreenerPort, repository and notification ports. Add ResearchWorkflowPort and an EvidenceDataPort for filings and sector documents.</td></tr>
+      <tr><td>app/domain/</td><td>Keep thesis, audit, scenario, and digest models. Add evidence/result contracts and pure calculation/validation rules. No LLM, MCP, HTTP, or database calls.</td></tr>
+      <tr><td>agents/specialists.py<br>agents/prompts.py</td><td>Implement the seven specialist roles and their structured outputs. LLM calls are external I/O, not pure domain logic.</td></tr>
+      <tr><td>agents/orchestrator.py</td><td>Implement ResearchWorkflowPort: parallel first three, then valuation, synthesis, challenge, revision, review. Accept injected data and calculation interfaces; do not duplicate use-case publication logic.</td></tr>
+      <tr><td>adapters/outbound/data/</td><td>Implement data ports using direct sources or MCP clients. Normalize responses and apply caching/rate limits. Keep provider names out of the domain.</td></tr>
+      <tr><td>adapters/outbound/tools/</td><td>Optional restricted tool wrappers for targeted missing-data requests; use the same gateway and record new evidence versions.</td></tr>
+      <tr><td>bootstrap.py</td><td>Wire data adapters, model clients, workflow runner, repository, and use cases through dependency injection.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>MCP distinction:</strong> your README's mcp_server.py exposes your tools to other clients. To call external NSE/Yahoo/Fetch servers, use an <strong>MCP client inside an outbound adapter</strong>. Hosting your own MCP server is optional.</p>
+  <p><strong>Minimal agent result:</strong> role, status, evidence_snapshot_id, findings, source references, assumptions, and missing evidence. Pass these results between stages. New material evidence triggers dependent stages again; do not silently mix snapshots.</p>
+
+  <h3>Weekly Discovery Reuses the Same Flow</h3>
+  <pre>Scheduler -> WeeklyDiscoveryUseCase
+          -> Python screening + cheap ranking
+          -> Budgeted shortlist (initially 15-20)
+          -> Same stock-analysis workflow per candidate
+          -> Eligibility + ranking + diversification
+          -> Save digest -> notify user (up to five)</pre>
+  <p><strong>Start with:</strong> one working AnalyzeStockUseCase and the seven-role flow, then reuse it for discovery. Use an explicit persisted Python workflow first; an agent framework is optional. Missing critical evidence means qualify or abstain, not invent a result. Reports support research; they do not execute trades.</p>
+</body>
+</html>

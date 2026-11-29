@@ -1,0 +1,1 @@
+"""Inbound primary adapters (CLI, API, scheduler)."""

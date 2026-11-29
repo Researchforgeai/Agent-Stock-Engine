@@ -1,4 +1,4 @@
-chchc.env
+.env
 .env.*
 !.env.example
 .venv/

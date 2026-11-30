@@ -5,7 +5,10 @@ from stock_analysis.app.ports.outbound import (
     FinancialStatementsBatch,
     MarketDataPort,
     MarketQuoteSnapshot,
+    MarketResearchDataPort,
     ResearchWorkflowPort,
+    SymbolLookupPort,
+    SymbolMatch,
 )
 
 __all__ = [
@@ -13,5 +16,8 @@ __all__ = [
     "FinancialStatementsBatch",
     "MarketDataPort",
     "MarketQuoteSnapshot",
+    "MarketResearchDataPort",
     "ResearchWorkflowPort",
+    "SymbolLookupPort",
+    "SymbolMatch",
 ]

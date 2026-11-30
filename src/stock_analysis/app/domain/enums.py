@@ -30,3 +30,9 @@ class PublicationStatus(str, Enum):
     PUBLISH = "publish"
     QUALIFIED = "qualified"
     ABSTAIN = "abstain"
+
+
+class MarketEvidenceStatus(str, Enum):
+    AVAILABLE = "available"
+    PARTIAL = "partial"
+    UNAVAILABLE = "unavailable"
